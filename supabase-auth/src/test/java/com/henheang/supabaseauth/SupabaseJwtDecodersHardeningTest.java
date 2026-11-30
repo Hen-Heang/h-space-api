@@ -7,6 +7,8 @@ import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import com.nimbusds.jose.JOSEObjectType;
 import com.nimbusds.jose.JWSAlgorithm;
 import com.nimbusds.jose.JWSHeader;
+import com.nimbusds.jose.JWSObject;
+import com.nimbusds.jose.Payload;
 import com.nimbusds.jose.crypto.ECDSASigner;
 import com.nimbusds.jose.jwk.Curve;
 import com.nimbusds.jose.jwk.ECKey;
@@ -235,6 +237,79 @@ class SupabaseJwtDecodersHardeningTest {
         ECKey whileDown = ecKey("key-c");
         assertThatThrownBy(() -> live.decode(sign(whileDown, issuer, c -> {})))
                 .isInstanceOf(JwtException.class);
+    }
+
+    // ---- SEC-05a: browser-session tokens only ------------------------------------------
+    // An access token Supabase issues to an OAuth client (an MCP connector) carries client_id,
+    // and the MCP hook also gives it aud=[<mcp resource>, authenticated]. It is a valid,
+    // signed Supabase token, but it was delegated to a client, not issued to a person's
+    // session, so these APIs refuse it like any other invalid token.
+
+    // SEC05A-01 (regression): an ordinary session token has no client_id and still works.
+    @Test
+    void sessionToken_withoutClientId_isAccepted() throws Exception {
+        assertThat(decoder.decode(sign(KEY_A, claims -> {})).getSubject()).isEqualTo(USER_ID);
+    }
+
+    // SEC05A-02: client_id with any value - a real-looking id or an empty string - is refused.
+    @Test
+    void delegatedToken_withClientId_isRejected_whateverItsValue() {
+        for (Object clientId :
+                List.<Object>of("test-client", "", " ", 42, List.of("test-client"))) {
+            assertThatThrownBy(
+                            () ->
+                                    decoder.decode(
+                                            sign(
+                                                    KEY_A,
+                                                    claims -> claims.claim("client_id", clientId))))
+                    .as(String.valueOf(clientId))
+                    .isInstanceOf(JwtException.class);
+        }
+    }
+
+    // SEC05A-03: the exact shape the MCP access-token hook produces (note 09 §8.6) is refused,
+    // even though its audience array contains "authenticated" and it carries aal2.
+    @Test
+    void mcpConnectorTokenShape_isRejected() {
+        expectRejected(
+                () ->
+                        sign(
+                                KEY_A,
+                                claims ->
+                                        claims.audience(
+                                                        List.of(
+                                                                "https://hspace.example.invalid/mcp",
+                                                                SupabaseJwtDecoders
+                                                                        .DEFAULT_AUDIENCE))
+                                                .claim("client_id", "test-client")
+                                                .claim("aal", "aal2")));
+    }
+
+    // SEC05A-04: a client_id present with a JSON null is still "present" - refused, not read
+    // as absent. Built from a raw payload, because Nimbus' builder drops null claims.
+    @Test
+    void delegatedToken_withNullClientId_isRejected() throws Exception {
+        Instant now = Instant.now();
+        String payload =
+                "{\"iss\":\""
+                        + ISSUER
+                        + "\",\"aud\":\"authenticated\",\"sub\":\""
+                        + USER_ID
+                        + "\",\"role\":\"authenticated\",\"aal\":\"aal1\",\"iat\":"
+                        + now.getEpochSecond()
+                        + ",\"exp\":"
+                        + now.plus(10, ChronoUnit.MINUTES).getEpochSecond()
+                        + ",\"client_id\":null}";
+        JWSObject jws =
+                new JWSObject(
+                        new JWSHeader.Builder(JWSAlgorithm.ES256)
+                                .keyID(KEY_A.getKeyID())
+                                .type(JOSEObjectType.JWT)
+                                .build(),
+                        new Payload(payload));
+        jws.sign(new ECDSASigner(KEY_A));
+
+        assertThatThrownBy(() -> decoder.decode(jws.serialize())).isInstanceOf(JwtException.class);
     }
 
     private void expectRejected(ThrowingTokenSupplier token) {

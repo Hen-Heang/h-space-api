@@ -2,6 +2,7 @@ package com.henheang.supabaseauth;
 
 import java.util.Optional;
 import java.util.UUID;
+import java.util.regex.Pattern;
 import org.springframework.security.oauth2.jwt.Jwt;
 
 /**
@@ -19,26 +20,33 @@ public final class SupabaseSession {
     private SupabaseSession() {}
 
     /**
+     * The canonical 8-4-4-4-12 hex form, either letter case. {@link UUID#fromString} alone also
+     * accepts shortened groups ({@code 1-1-1-1-1}) and a sign, so one id could be written several
+     * ways (SEC-05a).
+     */
+    private static final Pattern CANONICAL_UUID =
+            Pattern.compile(
+                    "[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}");
+
+    /**
      * The caller's Supabase user id ({@code sub}).
      *
-     * @throws IllegalArgumentException if {@code sub} isn't a UUID. A request only reaches a
-     *     controller with {@link SupabaseAuthenticationConverter#USER}, which requires one.
+     * @throws IllegalArgumentException if {@code sub} isn't a canonical UUID. A request only
+     *     reaches a controller with {@link SupabaseAuthenticationConverter#USER}, which requires
+     *     one.
      */
     public static UUID userId(Jwt jwt) {
-        return UUID.fromString(jwt.getSubject());
+        return tryUserId(jwt)
+                .orElseThrow(() -> new IllegalArgumentException("sub is not a canonical UUID"));
     }
 
-    /** {@code sub} as a UUID, or empty when it is missing or isn't one. */
+    /** {@code sub} as a UUID, or empty when it is missing or isn't a canonical one. */
     public static Optional<UUID> tryUserId(Jwt jwt) {
         String subject = jwt.getSubject();
-        if (subject == null) {
+        if (subject == null || !CANONICAL_UUID.matcher(subject).matches()) {
             return Optional.empty();
         }
-        try {
-            return Optional.of(UUID.fromString(subject));
-        } catch (IllegalArgumentException notAUuid) {
-            return Optional.empty();
-        }
+        return Optional.of(UUID.fromString(subject));
     }
 
     /** The token's {@code aal} claim ({@code aal1}, {@code aal2}), or empty if absent. */

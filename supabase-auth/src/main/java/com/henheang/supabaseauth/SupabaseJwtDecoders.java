@@ -14,7 +14,10 @@ import java.util.List;
 import java.util.Objects;
 import java.util.Set;
 import org.springframework.security.oauth2.core.DelegatingOAuth2TokenValidator;
+import org.springframework.security.oauth2.core.OAuth2Error;
+import org.springframework.security.oauth2.core.OAuth2ErrorCodes;
 import org.springframework.security.oauth2.core.OAuth2TokenValidator;
+import org.springframework.security.oauth2.core.OAuth2TokenValidatorResult;
 import org.springframework.security.oauth2.jwt.Jwt;
 import org.springframework.security.oauth2.jwt.JwtClaimNames;
 import org.springframework.security.oauth2.jwt.JwtClaimValidator;
@@ -34,6 +37,10 @@ import org.springframework.security.oauth2.jwt.NimbusJwtDecoder;
  *   <li><b>Claims:</b> {@code iss} must equal the issuer, {@code aud} must contain the audience,
  *       {@code exp} must be present and {@code exp}/{@code nbf} valid (Spring's default 60 s clock
  *       skew).
+ *   <li><b>A person's session only (SEC-05a):</b> a token carrying {@code client_id} - with any
+ *       value, even empty or null - was issued to an OAuth client (an MCP connector), not to a
+ *       signed-in user's session, and is rejected. Such tokens can also carry {@code authenticated}
+ *       in their audience, so the audience check alone doesn't separate them.
  *   <li><b>Key location:</b> only the configured issuer's JWKS. Header-supplied {@code jku}/{@code
  *       x5u}/{@code jwk} are never followed. The issuer must be {@code https} (plain {@code http}
  *       only for a loopback host).
@@ -51,6 +58,12 @@ public final class SupabaseJwtDecoders {
 
     /** The {@code aud} Supabase gives signed-in users' access tokens. */
     public static final String DEFAULT_AUDIENCE = "authenticated";
+
+    /**
+     * The claim Supabase's OAuth 2.1 server puts in an access token it issues to an OAuth client
+     * (e.g. an MCP connector). A signed-in user's own session token never has it.
+     */
+    public static final String CLIENT_ID_CLAIM = "client_id";
 
     // Nimbus's defaults are 500 ms; a cold call from a sleeping container to
     // Supabase can need longer. Keys are cached, so this is rare.
@@ -158,6 +171,19 @@ public final class SupabaseJwtDecoders {
         return new DelegatingOAuth2TokenValidator<>(
                 JwtValidators.createDefaultWithIssuer(normalizeIssuer(issuer)),
                 audienceCheck,
-                expiryRequired);
+                expiryRequired,
+                SupabaseJwtDecoders::rejectDelegatedClientTokens);
+    }
+
+    // SEC-05a: presence, not value, decides - so an empty or null client_id is refused too.
+    private static OAuth2TokenValidatorResult rejectDelegatedClientTokens(Jwt jwt) {
+        if (jwt.getClaims().containsKey(CLIENT_ID_CLAIM)) {
+            return OAuth2TokenValidatorResult.failure(
+                    new OAuth2Error(
+                            OAuth2ErrorCodes.INVALID_TOKEN,
+                            "The token was issued to an OAuth client, not to a user's session",
+                            null));
+        }
+        return OAuth2TokenValidatorResult.success();
     }
 }

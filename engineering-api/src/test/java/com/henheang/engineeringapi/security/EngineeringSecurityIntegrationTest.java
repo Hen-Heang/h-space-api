@@ -1,5 +1,6 @@
 package com.henheang.engineeringapi.security;
 
+import static org.assertj.core.api.Assertions.assertThat;
 import static org.hamcrest.Matchers.notNullValue;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.header;
@@ -109,6 +110,31 @@ class EngineeringSecurityIntegrationTest {
     @Test
     void subjectThatIsNotAUuid_is403() throws Exception {
         expectForbidden(call(token(claims -> claims.subject("not-a-uuid"))));
+    }
+
+    // SEC05A-09: the owner's own delegated (OAuth client / MCP connector) token, even with
+    // aal2 and "authenticated" in its audience, is not a session: 401.
+    @Test
+    void ownersDelegatedClientToken_evenWithAal2_is401() throws Exception {
+        expectUnauthorized(call(token(claims -> claims.claim("client_id", "test-client"))));
+        expectUnauthorized(
+                call(
+                        token(
+                                claims ->
+                                        claims.claim("client_id", "test-client")
+                                                .audience(
+                                                        java.util.List.of(
+                                                                "https://hspace.example.invalid/mcp",
+                                                                "authenticated")))));
+    }
+
+    // SEC05A-10: the owner's id written non-canonically (leading zero dropped; Java's
+    // UUID.fromString would read it as the same id) is not the owner.
+    @Test
+    void ownersIdWrittenNonCanonically_is403() throws Exception {
+        String canonical = OWNER.toString();
+        assertThat(canonical).startsWith("0");
+        expectForbidden(call(token(claims -> claims.subject(canonical.substring(1)))));
     }
 
     @Test

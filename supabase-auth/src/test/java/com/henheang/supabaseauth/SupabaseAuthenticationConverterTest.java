@@ -57,6 +57,39 @@ class SupabaseAuthenticationConverterTest {
                 .isInstanceOf(IllegalArgumentException.class);
     }
 
+    // SEC05A-05: "UUID subject" means the canonical 8-4-4-4-12 hex form. Java's
+    // UUID.fromString also accepts shortened groups ("1-1-1-1-1") and signs, so one user id
+    // could otherwise be written several ways; none of those gets any authority.
+    @Test
+    void nonCanonicalUuidSubject_getsNoAuthority() {
+        String withoutLeadingZero = "c9d2f4e-8a1b-4c7d-9e2f-0a1b2c3d4e5f"; // = 0c9d2f4e-...
+        for (String subject :
+                java.util.List.of(
+                        "1-1-1-1-1",
+                        withoutLeadingZero,
+                        "+c9d2f4e-8a1b-4c7d-9e2f-0a1b2c3d4e5f",
+                        " " + USER_ID,
+                        USER_ID + " ",
+                        "{" + USER_ID + "}",
+                        USER_ID.toString().replace("-", ""))) {
+            Jwt jwt = jwt(b -> b.subject(subject).claim("aal", "aal2"));
+            assertThat(authorities(jwt)).as(subject).isEmpty();
+            assertThat(SupabaseSession.tryUserId(jwt)).as(subject).isEmpty();
+            assertThatThrownBy(() -> SupabaseSession.userId(jwt))
+                    .as(subject)
+                    .isInstanceOf(IllegalArgumentException.class);
+        }
+    }
+
+    // SEC05A-06 (regression): the canonical form is accepted in either letter case, and
+    // both spellings are the same user.
+    @Test
+    void canonicalUuidSubject_isAccepted_inEitherCase() {
+        Jwt upper = jwt(b -> b.subject(USER_ID.toString().toUpperCase(java.util.Locale.ROOT)));
+        assertThat(authorities(upper)).containsExactly(SupabaseAuthenticationConverter.USER);
+        assertThat(SupabaseSession.userId(upper)).isEqualTo(USER_ID);
+    }
+
     @Test
     void tokenWithoutSubject_getsNoAuthority() {
         Jwt jwt = jwt(b -> b.claims(claims -> claims.remove("sub")));

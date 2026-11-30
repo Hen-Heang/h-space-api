@@ -33,8 +33,8 @@ before any controller:
 
 | # | Gate | Where | Failure |
 |---|---|---|---|
-| 1 | Token: ES256/RS256 from `<HUB_SUPABASE_URL>/auth/v1/.well-known/jwks.json`, exact issuer, `aud` contains `authenticated`, `exp` required, 60 s skew | `supabase-auth` `SupabaseJwtDecoders` | 401 |
-| 2 | Subject: `sub` is a UUID (`SUPABASE_USER`) | `SupabaseAuthenticationConverter` | 403 |
+| 1 | Token: ES256/RS256 from `<HUB_SUPABASE_URL>/auth/v1/.well-known/jwks.json`, exact issuer, `aud` contains `authenticated`, `exp` required, 60 s skew, and **no `client_id`** (a token issued to an OAuth client such as an MCP connector is not a session, SEC-05a) | `supabase-auth` `SupabaseJwtDecoders` | 401 |
+| 2 | Subject: `sub` is a canonical UUID, 8-4-4-4-12 hex (`SUPABASE_USER`) | `SupabaseAuthenticationConverter` | 403 |
 | 3 | Admission: the caller's own `kori_app_access` row is exactly `approved`, read **on every request** through Supabase's Data API with the publishable key + the caller's own bearer token (no service key, no cache) | `HubAdmissionFilter`, `SupabaseDataApiAdmissionClient` | 403 not admitted / 503 authority unavailable |
 | 4 | Assurance: Inbox needs `aal2` (`SUPABASE_MFA`, decision H12); the probe accepts `aal1` | `HubSupabaseSecurityConfig` | 403 (MFA message) |
 | 5 | Ownership: every Inbox query scoped by the verified user id; another user's item is 404 | `InboxItemServiceImpl`, `HubCaller` | 404 |
