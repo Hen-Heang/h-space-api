@@ -45,9 +45,9 @@ import org.springframework.transaction.annotation.Transactional;
  * against every gate: token (401), membership (403 / 503), "aal2 if enrolled" (403 / 503), and
  * ownership (404). Synthetic users and data only.
  *
- * <p>Finance rows still reference security-api's {@code users} (Phase B moves them to {@code
- * app_users}), so the users who write here have a {@code users} row with the same UUID as their
- * Supabase subject - which is how imported accounts already line up.
+ * <p>Alice and Bob have a {@code users} row with the same UUID as their Supabase subject - how
+ * imported accounts line up. Since Phase B (finance V3) Finance rows belong to {@code app_users},
+ * so Supabase-only members (no {@code users} row) are covered too.
  */
 @SpringBootTest(classes = HubApiApplication.class)
 @AutoConfigureMockMvc
@@ -376,23 +376,56 @@ class FinanceSupabaseIntegrationTest {
         }
     }
 
-    // ---- Phase B boundary ---------------------------------------------------------------
+    // ---- Phase B: Supabase-only members --------------------------------------------------
 
-    // Until Phase B points Finance at app_users, a Supabase-only member (no users row) can
-    // read - an empty Finance - but a write breaks the users foreign key: 409, nothing stored.
-    // Kept last in its test: the failed insert aborts this test's transaction.
+    // Since finance V3 Finance rows belong to app_users, so a member with no security-api
+    // users row can write: the first create adds their app_users row (and nothing else).
+    // Carol and Dave are both Supabase-only, and stay isolated from each other.
     @Test
-    void supabaseOnlyMember_readsAnEmptyFinance_andCantWriteYet() throws Exception {
+    void supabaseOnlyMembers_canWriteFinance_andStayIsolated() throws Exception {
         UUID carol = UUID.randomUUID();
+        UUID dave = UUID.randomUUID();
         SUPABASE.admission.put(carol.toString(), "approved");
-        String token = SUPABASE.token(carol, "aal2");
-        assertThat(data(send(get("/api/finance/categories"), token))).isEmpty();
-        assertThat(
-                        data(send(get("/api/finance/analytics/categories?month=2026-11"), token))
-                                .path("categories"))
-                .isEmpty();
-        send(post("/api/finance/categories"), token, Map.of("name", "Test", "type", "expense"))
-                .andExpect(status().isConflict());
+        SUPABASE.admission.put(dave.toString(), "approved");
+        String c = SUPABASE.token(carol, "aal2");
+        String d = SUPABASE.token(dave, "aal2");
+
+        assertThat(data(send(get("/api/finance/categories"), c))).isEmpty();
+        String category = createCategory(c, "Test Food");
+        String method =
+                data(send(post("/api/finance/payment-methods"), c, Map.of("name", "Test Card")))
+                        .path("id")
+                        .asText();
+        Map<String, Object> body = krw("2026-11-10", 12_345, category);
+        body.put("paymentMethodId", method);
+        String tx = data(send(post("/api/finance/transactions"), c, body)).path("id").asText();
+
+        assertThat(anchorRows(carol)).isEqualTo(1);
+        assertThat(usersRows(carol)).isZero();
+        assertThat(categoriesOwnedBy(carol)).isEqualTo(1);
+        assertThat(transactionsOwnedBy(carol)).isEqualTo(1);
+
+        // Dave reads nothing of Carol's and can't change it.
+        assertThat(data(send(get("/api/finance/categories"), d))).isEmpty();
+        assertThat(data(send(get("/api/finance/payment-methods"), d))).isEmpty();
+        send(patch("/api/finance/categories/" + category), d, Map.of("name", "Mine"))
+                .andExpect(status().isNotFound());
+        send(delete("/api/finance/payment-methods/" + method), d).andExpect(status().isNotFound());
+        send(patch("/api/finance/transactions/" + tx), d, krw("2026-11-11", 1, null))
+                .andExpect(status().isNotFound());
+        send(delete("/api/finance/transactions/" + tx), d).andExpect(status().isNotFound());
+
+        // Carol's category or payment method in Dave's body: 404, nothing stored.
+        send(post("/api/finance/transactions"), d, krw("2026-11-11", 1, category))
+                .andExpect(status().isNotFound());
+        Map<String, Object> foreignMethod = krw("2026-11-11", 1, null);
+        foreignMethod.put("paymentMethodId", method);
+        send(post("/api/finance/transactions"), d, foreignMethod).andExpect(status().isNotFound());
+        assertThat(transactionsOwnedBy(dave)).isZero();
+
+        // Carol's data is intact.
+        assertThat(categoriesOwnedBy(carol)).isEqualTo(1);
+        assertThat(transactionsOwnedBy(carol)).isEqualTo(1);
     }
 
     // ---- helpers ------------------------------------------------------------------------
@@ -447,6 +480,19 @@ class FinanceSupabaseIntegrationTest {
                         "SELECT count(*) FROM finance_categories WHERE user_id = ?",
                         Integer.class,
                         user);
+        return n == null ? 0 : n;
+    }
+
+    private int anchorRows(UUID user) {
+        Integer n =
+                jdbc.queryForObject(
+                        "SELECT count(*) FROM app_users WHERE id = ?", Integer.class, user);
+        return n == null ? 0 : n;
+    }
+
+    private int usersRows(UUID user) {
+        Integer n =
+                jdbc.queryForObject("SELECT count(*) FROM users WHERE id = ?", Integer.class, user);
         return n == null ? 0 : n;
     }
 

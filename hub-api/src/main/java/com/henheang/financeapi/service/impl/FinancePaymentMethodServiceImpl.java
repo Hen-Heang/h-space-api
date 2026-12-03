@@ -8,6 +8,7 @@ import com.henheang.financeapi.payload.lookup.PaymentMethodResponse;
 import com.henheang.financeapi.repository.FinancePaymentMethodRepository;
 import com.henheang.financeapi.repository.LookupUsageRepository;
 import com.henheang.financeapi.service.FinancePaymentMethodService;
+import com.henheang.hubapi.repository.AppUserRepository;
 import com.henheang.securityapi.exception.BadRequestException;
 import com.henheang.securityapi.exception.ResourceNotFoundException;
 import java.util.List;
@@ -28,6 +29,7 @@ public class FinancePaymentMethodServiceImpl implements FinancePaymentMethodServ
 
     private final FinancePaymentMethodRepository paymentMethodRepository;
     private final LookupUsageRepository usageRepository;
+    private final AppUserRepository appUserRepository;
 
     @Override
     @Transactional(readOnly = true)
@@ -40,6 +42,8 @@ public class FinancePaymentMethodServiceImpl implements FinancePaymentMethodServ
     @Override
     @Transactional
     public PaymentMethodResponse create(UUID userId, PaymentMethodRequest request) {
+        // The owner's anchor row (finance V3); see FinanceCategoryServiceImpl.create.
+        appUserRepository.ensure(userId);
         rejectDuplicateName(userId, request.getName(), null);
 
         FinancePaymentMethod paymentMethod = new FinancePaymentMethod();

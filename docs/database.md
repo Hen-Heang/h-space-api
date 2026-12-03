@@ -26,8 +26,12 @@
   and finance's (`hub-api/src/main/resources/db/finance-migration/`, currently
   `V1__finance_lookups.sql`, `V2__finance_transactions.sql` — V2 needs
   PostgreSQL 15+ for a column-list `ON DELETE SET NULL`;
+  `V3__finance_owner_app_users.sql` (SEC-06 Phase B: the four finance
+  `user_id` keys now reference `app_users`, see `docs/finance-api.md`);
   `flyway_finance_schema_history`). Their tables live in the same database and
-  may reference `users(id)`. At start-up `HubFlywayConfig` runs all three in
+  may reference `users(id)`; since hub V3 / finance V3, Inbox and Finance
+  owners reference `app_users(id)` instead, and finance V3 relies on hub's
+  migrations running first. At start-up `HubFlywayConfig` runs all three in
   order — security-api's, then hub's, then finance's — in every profile,
   prod included: hub-api is the only app that deploys. Tests run in schema
   `hub_api_test`. (Until 2026-11-26 finance was a separate `finance-api` app

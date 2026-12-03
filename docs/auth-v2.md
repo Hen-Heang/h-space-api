@@ -135,15 +135,21 @@ for Finance works like this:
   project. A missing function answers 404, which hub-api treats as 503, so
   it fails closed rather than open.
 
-**Data, until Phase B.** Finance's tables still reference security-api's
-`users`.
+**Data: Phase B (finance V3).** Phase A left Finance's tables referencing
+security-api's `users`, so a Supabase-only member's first write answered 409.
+Phase B is now on a branch, `feat/finance-owner-app-users` (2026-12-04, not
+merged, applied only to local test schemas). Its details are in
+[Finance § Ownership identity](finance-api.md#ownership-identity-sec-06-phase-b):
 
-- A member whose UUID also has a `users` row can use all of Finance. That
-  covers imported accounts, which share the Supabase UUID.
-- A Supabase-only member reads an empty Finance, and any write answers 409:
-  the foreign key refuses it and nothing is stored.
-- Phase B is meant to re-point the foreign keys to `app_users` and plan the
-  Luyra data move. It is not started.
+- `V3__finance_owner_app_users.sql` re-points the four `user_id` keys to
+  `app_users`.
+- The category, payment-method and transaction create services call
+  `AppUserRepository.ensure` in their own transaction.
+- A Supabase-only member can now use all of Finance, and a member with a
+  `users` row is unaffected.
+
+It changes no flag and moves no Luyra data. The Luyra data move is still
+not started.
 
 **Tests.**
 
@@ -166,7 +172,10 @@ for Finance works like this:
   - an owner named in the body is ignored;
   - nothing widens on `/api/auth/**` or the Vault;
   - error bodies leak no internals;
-  - the Supabase-only write gets 409.
+  - two Supabase-only members (no `users` row) can create categories,
+    payment methods and transactions, get one `app_users` row each, and stay
+    isolated from each other, cross-user references included (Phase B; this
+    replaced the Phase A test that expected a 409).
 - `FinancePilotOffLegacyAuthTest` and
   `FinancePilotOnFinanceOffLegacyAuthTest` cover the flag-off cases: every
   endpoint works with a legacy JWT, and a Supabase token gets 401 with no
@@ -210,6 +219,9 @@ Supabase-only user can own Inbox rows **without** a password row. It backfills
 the owners of existing items. The Inbox service upserts the caller's own row
 (`INSERT ... ON CONFLICT DO NOTHING`) on create, in both modes, only after every
 gate passed.
+
+Since finance V3 (SEC-06 Phase B) Finance's four tables reference
+`app_users` too, and the Finance create services upsert the row the same way.
 
 **Review before merge:** this migration runs whether or not the pilot is on;
 deleting a legacy `users` row no longer cascades to that user's inbox items.

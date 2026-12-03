@@ -8,6 +8,29 @@ project has no released versions yet, so everything lives under
 ## [Unreleased]
 
 ### Added
+- SEC-06 Phase B: Finance ownership moves from security-api's `users` to
+  the `app_users` anchor.
+  - `V3__finance_owner_app_users.sql` locks the four finance tables and
+    stops (rolling back) on an owner missing from `users` or an unexpected
+    key.
+  - It backfills one `app_users` row per distinct finance owner
+    (`UNION … ON CONFLICT DO NOTHING`), then re-points the four `user_id`
+    keys, still `ON DELETE CASCADE` and validated against every row.
+  - Composite keys, unique constraints and indexes are unchanged, and no
+    row is deleted.
+  - The category, payment-method and transaction create services call
+    `AppUserRepository.ensure` first, in their own transaction, so a
+    Supabase-only member can write Finance.
+  - Behaviour change: a hard `DELETE` of a `users` row no longer cascades
+    to Finance; deleting the `app_users` row does.
+  - Read-only before/after check: `scripts/finance-owner-migration/verify-owners.sql`.
+  - Tests:
+    - the migration on synthetic legacy data in a throwaway schema (row,
+      owner and key preservation, plus three fail-and-roll-back cases);
+    - Supabase-only writes, repeated `ensure`, and rollback of a refused
+      create;
+    - Supabase-only isolation over HTTP.
+  - No flag change, no data import, no deployment.
 - SEC-06 Phase A: Finance (`/api/finance/**`) can move onto the Auth V2
   chain behind its own flag, `HUB_SUPABASE_FINANCE_ENABLED`, which also
   needs `HUB_SUPABASE_AUTH_ENABLED` (startup fails otherwise). Both default

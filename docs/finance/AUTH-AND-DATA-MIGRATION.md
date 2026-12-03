@@ -139,8 +139,9 @@ existing Luyra UI, or on an approved, scripted fix.
 1. Create a **Neon branch** of Luyra's production branch. Neon branches
    are copy-on-write, so creating one doesn't modify the parent.
 2. Restore a copy of the H-Space database locally, or use a fresh local
-   database with `security-api` and `finance-api` Flyway applied plus the
-   mapped `users` rows.
+   database with `security-api`, hub and finance Flyway applied plus the
+   mapped owners as `app_users` rows (finance V3: Finance owners reference
+   `app_users`, not `users`).
 3. Run export → import → reconcile end to end against the copies. Repeat
    until everything is clean.
 4. Time the run. It sets the freeze window for production.

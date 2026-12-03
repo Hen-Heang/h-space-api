@@ -197,8 +197,10 @@ erDiagram
 
 The proposal differs from the existing schema in these ways:
 
-- Owner FKs point at H-Space `users(id)` (`security-api`'s table). Luyra's
-  `users` table is **not** copied.
+- Owner FKs point at H-Space `app_users(id)`, the identity anchor (UUID
+  only) that hub V3 created for the Inbox. Until finance V3 (SEC-06 Phase B,
+  2026-12-04) they pointed at `security-api`'s `users(id)`. Luyra's `users`
+  table is **not** copied.
 - Composite tenant FKs make "parent belongs to the same user" a database
   fact.
 - The missing unique constraints are added.
