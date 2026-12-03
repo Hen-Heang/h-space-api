@@ -214,6 +214,11 @@ Once `security-api` is up, open the API docs:
 
 ### Owner & invites — `/api/admin/invites` (`ROLE_ADMIN`)
 
+> This is the standalone `security-api` sign-up, not H-Space's product
+> registration. H-Space registers users publicly through Supabase Auth
+> (decision 2026-12-03); Spring only verifies those tokens. Leave
+> `SIGNUP_MODE` at `invite-only`.
+
 Sign-up is **invite-only** by default (`SIGNUP_MODE=invite-only`; set `open`
 to let anyone sign up). Existing accounts always sign in. The owner
 (`OWNER_EMAIL`) needs no invite and is made admin once their email is
