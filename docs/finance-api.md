@@ -25,6 +25,7 @@ yet.** They cover API-CONTRACT #1–8 and #10–15:
 | `/api/finance/transactions/{id}` | `PATCH` (full replace, like Luyra), `DELETE` |
 | `/api/finance/transactions/bulk` | `POST`: delete or recategorize up to 200, in one transaction |
 | `/api/finance/transactions/suggestions` | `GET`: description autocomplete, last 365 Seoul days, max 6 |
+| `/api/finance/analytics/categories` | `GET ?month=YYYY-MM` (required): the month's expenses summed per category, largest first, plus one `Uncategorized` entry (`categoryId: null`); `{month, totalExpenseKrw, categories: CategoryAmount[]}`. Read-only, `NamedParameterJdbcTemplate` (`FinanceReportRepository`). A Spring-only path: Luyra returns the same entries inside `overview.categories` |
 
 How it works:
 
