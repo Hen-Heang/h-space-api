@@ -18,8 +18,8 @@ all and keeps one sign-in system.
 
 | Class | Job |
 |---|---|
-| `SupabaseJwtDecoders` | `jwkSource(issuer)` (lazy, cached, 3 s timeouts) and `decoder(keys, issuer, audience)`: **ES256/RS256 only** (HS256 and `alg: none` are refused before any key is tried), `iss` must equal the issuer (trailing slash ignored), `aud` must contain the audience (`authenticated`), `exp` **required** (A1-H) and `exp`/`nbf` with Spring's 60 s skew. Blank issuer or audience fails fast; the issuer must be `https` (plain `http` only on loopback), never with query/fragment/user info (A1-H). Header `jku`/`x5u`/`jwk` are never followed. |
-| `SupabaseAuthenticationConverter` | Every valid token authenticates (so a caller without rights gets 403, not 401). Authorities: `SUPABASE_USER` when `sub` is a UUID; also `SUPABASE_MFA` when `aal` = `aal2`. The token's `role` claim is ignored. |
+| `SupabaseJwtDecoders` | `jwkSource(issuer)` (lazy, cached, 3 s timeouts) and `decoder(keys, issuer, audience)`: **ES256/RS256 only** (HS256 and `alg: none` are refused before any key is tried), `iss` must equal the issuer (trailing slash ignored), `aud` must contain the audience (`authenticated`), `exp` **required** (A1-H) and `exp`/`nbf` with Spring's 60 s skew. A token carrying `client_id` (any value, even empty or null) is refused: Supabase's OAuth server issues those to OAuth clients such as an MCP connector, and they can also have `authenticated` in `aud`, so only this check keeps them off session APIs (SEC-05a). Blank issuer or audience fails fast; the issuer must be `https` (plain `http` only on loopback), never with query/fragment/user info (A1-H). Header `jku`/`x5u`/`jwk` are never followed. |
+| `SupabaseAuthenticationConverter` | Every valid token authenticates (so a caller without rights gets 403, not 401). Authorities: `SUPABASE_USER` when `sub` is a canonical UUID (8-4-4-4-12 hex; `UUID.fromString`'s shortened forms such as `1-1-1-1-1` are refused, SEC-05a); also `SUPABASE_MFA` when `aal` = `aal2`. The token's `role` claim is ignored. |
 | `SupabaseSession` | `userId(jwt)` (the only source of a user id), `tryUserId`, `assuranceLevel`, `hasMfa`. |
 
 ## Using it in a module
@@ -67,5 +67,8 @@ garbage input, non-UUID or missing `sub`, and `aal1`/`aal2`/no `aal`.
 separately: required `exp`, missing `iss`, audience arrays, `nbf` skew,
 malformed `exp`, insecure issuers, header-supplied key locations (a loopback
 "attacker" server must get zero requests) and key rotation, unknown `kid`
-and a JWKS outage against a loopback key server (fail closed). The converter
+and a JWKS outage against a loopback key server (fail closed). It also covers
+SEC-05a: tokens with `client_id` (string, empty, number, array, JSON null, and
+the MCP hook's `aud=[<mcp>, authenticated]` shape) are refused, while an
+ordinary session token is still accepted. The converter
 test also covers unknown `aal` values and role/scope claims.

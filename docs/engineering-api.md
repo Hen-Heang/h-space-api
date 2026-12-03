@@ -66,7 +66,8 @@ the owner's H-Space session.
 |---|---|---|
 | Signature with a key from `<issuer>/.well-known/jwks.json`, **ES256 or RS256 only** | `SupabaseJwtDecoderConfig` → `supabase-auth` `SupabaseJwtDecoders` | 401 |
 | `iss` equals `SUPABASE_AUTH_ISSUER` (which must be https); `aud` contains `authenticated`; `exp` present and not expired | `SupabaseJwtDecoderConfig` → `supabase-auth` `SupabaseJwtDecoders` | 401 |
-| `sub` in `ENGINEERING_OWNER_IDS` **and** `aal` = `aal2` | `OwnerAuthenticationConverter` | 403 |
+| No `client_id`: the owner's own OAuth-client (MCP connector) token is not a session, even with `aal2` (SEC-05a) | `supabase-auth` `SupabaseJwtDecoders` | 401 |
+| `sub` (canonical UUID) in `ENGINEERING_OWNER_IDS` **and** `aal` = `aal2` | `OwnerAuthenticationConverter` | 403 |
 
 - **No secret that can mint tokens.** Only public keys are read, so the
   service can't forge a session — unlike security-api's retired Supabase

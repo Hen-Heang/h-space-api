@@ -277,6 +277,50 @@ class SupabasePilotIntegrationTest {
         assertThat(ADMISSION_CALLS.get()).isEqualTo(before);
     }
 
+    // SEC05A-07: a delegated (OAuth client / MCP connector) token of an admitted aal2 user is
+    // not a browser session: 401 like any invalid token (same body, no oracle), refused before
+    // any admission lookup - on the session probe and on the Inbox.
+    @Test
+    void delegatedClientToken_is401_beforeAnyAdmissionLookup() throws Exception {
+        int before = ADMISSION_CALLS.get();
+        List<String> delegated =
+                List.of(
+                        token(alice, "aal2", c -> c.claim("client_id", "test-client")),
+                        token(
+                                alice,
+                                "aal2",
+                                c ->
+                                        c.claim("client_id", "test-client")
+                                                .audience(
+                                                        List.of(
+                                                                "https://hspace.example.invalid/mcp",
+                                                                "authenticated"))));
+        for (String token : delegated) {
+            for (MockHttpServletRequestBuilder request : List.of(get(SESSION), get(INBOX))) {
+                send(request, token)
+                        .andExpect(status().isUnauthorized())
+                        .andExpect(jsonPath("$.status.code").value(40100))
+                        .andExpect(
+                                jsonPath("$.status.message")
+                                        .value(PilotErrorWriter.UNAUTHORIZED_MESSAGE));
+            }
+            send(post(INBOX), token, Map.of("content", "x", "itemType", "note"))
+                    .andExpect(status().isUnauthorized());
+        }
+        assertThat(ADMISSION_CALLS.get()).isEqualTo(before);
+    }
+
+    // SEC05A-08: a non-canonical spelling of a UUID subject has no user authority: 403, and no
+    // admission lookup is made for it.
+    @Test
+    void nonCanonicalUuidSubject_is403_withoutAdmissionLookup() throws Exception {
+        int before = ADMISSION_CALLS.get();
+        String token = signedBy(SIGNING_KEY, claims(alice, "aal2").subject("1-1-1-1-1").build());
+        expectForbidden(send(get(SESSION), token));
+        expectForbidden(send(get(INBOX), token));
+        assertThat(ADMISSION_CALLS.get()).isEqualTo(before);
+    }
+
     // ---- isolation from security-api's own auth -----------------------------------------
 
     // ISO-01: a valid legacy Spring JWT is not a pilot credential (no fallback).
