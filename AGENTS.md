@@ -24,7 +24,12 @@ any agent can follow (e.g. `.claude/commands/migration.md` for a schema change).
 
 ## Product
 
-H-Space is a private-by-default daily personal hub. This API is its security
+H-Space is a daily personal hub with public registration (owner decision,
+2026-12-03): anyone may sign up through Supabase Auth, and every verified
+account gets its own private personal workspace with standard USER
+permissions. There are no team/organization workspaces yet. Private-by-default
+now means per-user isolation: every record is owned by the verified Supabase
+UUID, and no user can reach another user's data. This API is the security
 and backend foundation: My Apps, goals/tasks, reminders, finance (Luyra),
 Hengo Learning, and the H-Vault credential vault. Aim for a useful daily app
 and disciplined Java/Spring Boot/PostgreSQL/DevOps practice, not
@@ -105,6 +110,12 @@ feature-count-driven demos. Cross-repo context:
   verified Google ID token, JWT access + rotating refresh tokens, optional TOTP
   MFA with backup codes, RBAC, rate limiting, audit log, invite-only sign-up.
   Read the code and `docs/security-api-state.md` before modifying any of it.
+- `security-api`'s own sign-up and invites are **not** the product's
+  registration path. Public registration happens in Supabase Auth; Spring
+  verifies Supabase tokens and enforces H-Space membership, permissions and
+  ownership (`docs/supabase-auth.md`, `docs/auth-v2.md`). Don't set
+  `SIGNUP_MODE=open` or build product sign-up, passwords or a second MFA in
+  Spring.
 - **Removed — do not resurrect:** the custom OTP controller/service/domain,
   and the cookie-based OAuth2 flow (`HttpCookieOAuth2AuthorizationRequestRepository`,
   `OAuth2*Handler`, `OAuth2UserInfo*`, `CookieUtils`). Flag stale references.
