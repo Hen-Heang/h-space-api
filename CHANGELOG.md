@@ -8,6 +8,24 @@ project has no released versions yet, so everything lives under
 ## [Unreleased]
 
 ### Added
+- SEC-06 Phase A: Finance (`/api/finance/**`) can move onto the Auth V2
+  chain behind its own flag, `HUB_SUPABASE_FINANCE_ENABLED`, which also
+  needs `HUB_SUPABASE_AUTH_ENABLED` (startup fails otherwise). Both default
+  to off, and production keeps them off. With both on, Finance takes
+  Supabase tokens only, with the same per-request admission as the Inbox
+  (a temporary sandbox reuse that doesn't settle PUB-03) and "aal2 if the
+  user has a verified authenticator":
+  - an `aal1` session asks the web repo's `kori_mfa_requirement_met()` as
+    the caller (publishable key plus the caller's own token);
+  - only a JSON `true`/`false` counts; any other answer is a 503;
+  - there is no cache.
+  With the flag off, Finance stays on security-api's JWT exactly as before.
+  Finance controllers now take the caller from `HubCurrentUser`
+  (`HubRouteGroup.FINANCE`). No migration, no data change. Tests:
+  - every Finance endpoint against every gate;
+  - Alice/Bob isolation;
+  - suspension and MFA enrolment applying on the next request;
+  - legacy and Supabase paths under each flag combination.
 - SEC-05b: one current-user resolver and a route-group registry for the Auth
   V2 chain in hub-api. `HubRouteGroup` declares each group's paths, method and
   assurance (`SESSION` aal1, `INBOX` aal2); `HubSupabaseSecurityConfig` builds

@@ -10,5 +10,13 @@ public final class HubAuthorities {
      */
     public static final String MEMBER = "HSPACE_MEMBER";
 
+    /**
+     * This session meets "aal2 if the account has a verified authenticator": the token is {@code
+     * aal2}, or Supabase answered {@code kori_mfa_requirement_met()} = true for it on this request.
+     * Granted only by {@link HubAdmissionFilter}, only to a member, only on a route whose group
+     * needs it, never cached.
+     */
+    public static final String MFA_REQUIREMENT_MET = "HSPACE_MFA_REQUIREMENT_MET";
+
     private HubAuthorities() {}
 }

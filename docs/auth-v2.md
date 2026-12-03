@@ -36,7 +36,7 @@ before any controller:
 | 1 | Token: ES256/RS256 from `<HUB_SUPABASE_URL>/auth/v1/.well-known/jwks.json`, exact issuer, `aud` contains `authenticated`, `exp` required, 60 s skew, and **no `client_id`** (a token issued to an OAuth client such as an MCP connector is not a session, SEC-05a) | `supabase-auth` `SupabaseJwtDecoders` | 401 |
 | 2 | Subject: `sub` is a canonical UUID, 8-4-4-4-12 hex (`SUPABASE_USER`) | `SupabaseAuthenticationConverter` | 403 |
 | 3 | Admission: the caller's own `kori_app_access` row is exactly `approved`, read **on every request** through Supabase's Data API with the publishable key + the caller's own bearer token (no service key, no cache) | `HubAdmissionFilter`, `SupabaseDataApiAdmissionClient` | 403 not admitted / 503 authority unavailable |
-| 4 | Assurance: Inbox needs `aal2` (`SUPABASE_MFA`, decision H12); the probe accepts `aal1` | `HubRouteGroup` (declared), `HubSupabaseSecurityConfig` (enforced) | 403 (MFA message) |
+| 4 | Assurance: Inbox needs `aal2` (`SUPABASE_MFA`, decision H12); the probe accepts `aal1`; Finance (own flag) needs `aal2` if the user has a verified authenticator, asked per request (SEC-06, below; 503 if unanswerable) | `HubRouteGroup` (declared), `HubSupabaseSecurityConfig` (enforced) | 403 (MFA message) |
 | 5 | Ownership: the controller takes the caller only from `HubCurrentUser` (member + the group's assurance re-checked, else 403); every Inbox query is scoped by that id; another user's item is 404 | `HubCurrentUser`, `InboxItemServiceImpl` | 404 |
 
 **Route groups (SEC-05b).** `HubRouteGroup` is the one place the chain's paths,
@@ -45,8 +45,9 @@ method and assurance are declared: `SESSION` (`GET /api/hub/session`, `aal1`) an
 rules from it, and `HubCurrentUser.requireUserId(auth, group)` re-checks the same
 assurance in the controller, so a routing mistake can't become access. Moving
 another area onto Supabase identity is one new group plus its controllers calling
-`HubCurrentUser`, with its own isolation tests; Finance and Vault are not on it
-yet and keep security-api's chain. Admission still grants only the exact
+`HubCurrentUser`, with its own isolation tests. Finance can join behind its own
+flag (`FINANCE`, SEC-06 Phase A, [below](#finance-on-the-pilot-chain-sec-06-phase-a));
+Vault is not on it and keeps security-api's chain. Admission still grants only the exact
 `approved` status: every other value, including the public-registration
 lifecycle names (`provisioning_pending`, `deletion_pending`, `deleted`, even
 `active`), is 403 until the membership model (PUB-03) is decided.
@@ -54,8 +55,9 @@ lifecycle names (`provisioning_pending`, `deletion_pending`, `deleted`, even
 A feature flag selects the path; it never relaxes a gate. With the pilot on
 there is **no legacy-JWT fallback** on these paths (a valid security-api JWT
 gets 401), and a Supabase token gets nothing on legacy routes (`/api/auth/**`,
-`/api/hub/vault/**`, `/api/finance/**` keep security-api's chain). With the
-pilot off, nothing here is active and the Inbox works exactly as on `main`.
+`/api/hub/vault/**`, and `/api/finance/**` unless Finance's own flag is on, keep
+security-api's chain). With the pilot off, nothing here is active and the
+Inbox and Finance work exactly as on `main`.
 
 Errors use the usual `ApiResponse` envelope with `requestId`; messages are fixed
 text (no token, exception or library detail). Tokens and admission replies are
@@ -72,6 +74,116 @@ email, profile or factors.
 Unchanged from `main`: create/delete answer **200** with the envelope (not
 201/204); no `version` field and no 409; PATCH absent = unchanged, explicit null
 clears a nullable field.
+
+## Finance on the pilot chain (SEC-06 Phase A)
+
+Status (2026-12-03): **implemented on a branch and tested locally. Off
+everywhere, and production keeps it off.** Nothing is connected to Neon
+`luyra` and no Finance data has moved: Phase B, the data cutover, needs its
+own approval.
+
+Owner decisions (2026-12-03):
+
+1. **MFA.** Option A: aal2 if the user has a verified authenticator. This
+   reuses the web repo's `kori_mfa_requirement_met()` and fails closed.
+2. **Membership.** The same `approved` admission as the Inbox, for the
+   sandbox pilot only. It does not settle PUB-03 or public-registration
+   policy.
+3. **Flags.** Finance has its own flag, `HUB_SUPABASE_FINANCE_ENABLED`, and
+   it also needs the master pilot flag. Both are off by default, and there
+   is no fallback between legacy and Supabase auth in either direction.
+
+`HubRouteGroup.FINANCE` (`/api/finance`, `/api/finance/**`, assurance
+`AAL2_IF_ENROLLED`) is owned by the chain only when both flags are on.
+`HubSupabaseAuthProperties.consistentFlags()` refuses to start with the Finance
+flag on and the pilot off. Gates 1–3 and 5 are the same as the Inbox's. Gate 4
+for Finance works like this:
+
+- After admission, `HubAdmissionFilter` decides the MFA requirement, on
+  Finance routes only.
+- An `aal2` token meets it at once, with no lookup.
+- For an `aal1` token, the filter calls
+  `POST <HUB_SUPABASE_URL>/rest/v1/rpc/kori_mfa_requirement_met` with body
+  `{}`, the publishable key, and the caller's own bearer token. The same
+  bounded client as admission makes the call: same deadline, a 4 KiB reply
+  cap, no redirects, and nothing logged.
+- The function answers for the caller only. A JSON `true` grants
+  `HSPACE_MFA_REQUIREMENT_MET`. A JSON `false` is a 403 with the MFA
+  message. Anything else is a 503, never "no authenticator": an error, a
+  404 (function not applied), a non-boolean, a quoted `"true"`, `null`, or a
+  timeout.
+- Nothing is cached, so a newly added authenticator applies on the next
+  request.
+- The authorization rule requires member plus `HSPACE_MFA_REQUIREMENT_MET`.
+  `HubCurrentUser` re-checks both in the controller.
+
+**The function (reviewed in `h-space`,
+`apps/web/supabase/migrations/20261121120000_require_mfa_when_enrolled.sql`).**
+
+- Definition: `security definer`, `stable`, `set search_path = ''`.
+- Body: `coalesce(auth.jwt()->>'aal','') = 'aal2' or not exists (select 1
+  from auth.mfa_factors f where f.user_id = auth.uid() and f.status =
+  'verified')`.
+- Grants: execute is revoked from `public` and `anon` and granted to
+  `authenticated`.
+- It takes no argument, so it can't be asked about another user.
+- An anonymous caller is refused, and a bad token is rejected by PostgREST.
+- Its search path is empty, so a planted object can't shadow
+  `auth.mfa_factors`.
+- `20261203120000_contain_cross_user_rpcs.sql` doesn't change it.
+- **Not verified:** whether this migration is applied in the live Supabase
+  project. A missing function answers 404, which hub-api treats as 503, so
+  it fails closed rather than open.
+
+**Data, until Phase B.** Finance's tables still reference security-api's
+`users`.
+
+- A member whose UUID also has a `users` row can use all of Finance. That
+  covers imported accounts, which share the Supabase UUID.
+- A Supabase-only member reads an empty Finance, and any write answers 409:
+  the foreign key refuses it and nothing is stored.
+- Phase B is meant to re-point the foreign keys to `app_users` and plan the
+  Luyra data move. It is not started.
+
+**Tests.**
+
+- `FinanceSupabaseIntegrationTest` (both flags on, 18 tests) runs every one
+  of the 15 Finance endpoints against:
+  - no token, a legacy security-api JWT, and eight malformed or foreign
+    tokens: 401, with no lookup;
+  - not admitted, suspended or another status: 403, with no MFA lookup;
+  - admission unavailable: 503;
+  - enrolled at `aal1`: 403 with the MFA message, nothing written.
+- It also checks that:
+  - a member without an authenticator can use Finance at `aal1`;
+  - `aal2` never triggers the MFA lookup, even when the function would
+    fail;
+  - every unusable function answer is a 503;
+  - the function is asked with the caller's own token;
+  - suspension and enrolment apply on the next request;
+  - Alice and Bob are isolated across lists, analytics, suggestions,
+    PATCH, DELETE, bulk and cross-user references;
+  - an owner named in the body is ignored;
+  - nothing widens on `/api/auth/**` or the Vault;
+  - error bodies leak no internals;
+  - the Supabase-only write gets 409.
+- `FinancePilotOffLegacyAuthTest` and
+  `FinancePilotOnFinanceOffLegacyAuthTest` cover the flag-off cases: every
+  endpoint works with a legacy JWT, and a Supabase token gets 401 with no
+  lookup. With the pilot on, the session probe still accepts that same kind
+  of token.
+- All existing Finance tests run unchanged with the flags off.
+
+**Not proven here:**
+
+- the live Supabase project (function applied, grants, keys);
+- real browser sessions;
+- the web client calling Spring for Finance (not built: `apps/web` still
+  calls Next.js → Neon `luyra`);
+- any production setting.
+
+**Disable:** unset `HUB_SUPABASE_FINANCE_ENABLED` and restart. Finance returns
+to security-api's chain, and the Inbox pilot is unaffected.
 
 ## Isolation from security-api
 
@@ -126,6 +238,7 @@ proves both the hazard and the remedy. H6 must decide how the two coexist.
 | Variable | Default | Meaning |
 |---|---|---|
 | `HUB_SUPABASE_AUTH_ENABLED` | `false` | Turns the pilot chain on |
+| `HUB_SUPABASE_FINANCE_ENABLED` | `false` | Also moves `/api/finance/**` onto the chain (SEC-06). Needs `HUB_SUPABASE_AUTH_ENABLED=true`, or startup fails. Off in production |
 | `HUB_SUPABASE_URL` | — | Project URL; must be `https` (plain `http` only for loopback). Issuer = `<url>/auth/v1` |
 | `HUB_SUPABASE_PUBLISHABLE_KEY` | — | The **publishable** key. Startup refuses `sb_secret_…` or a `service_role` JWT |
 | `HUB_SUPABASE_AUDIENCE` | `authenticated` | Expected `aud` |

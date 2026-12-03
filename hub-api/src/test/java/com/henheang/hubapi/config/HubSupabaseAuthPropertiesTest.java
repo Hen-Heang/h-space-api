@@ -18,7 +18,7 @@ class HubSupabaseAuthPropertiesTest {
 
     private static HubSupabaseAuthProperties props(String url, String key) {
         return new HubSupabaseAuthProperties(
-                true, url, key, "authenticated", Duration.ofSeconds(3));
+                true, url, key, "authenticated", Duration.ofSeconds(3), false);
     }
 
     @Test
@@ -87,8 +87,31 @@ class HubSupabaseAuthPropertiesTest {
                                                 "https://example-ref.supabase.co",
                                                 KEY,
                                                 "authenticated",
-                                                Duration.ofMinutes(5))
+                                                Duration.ofMinutes(5),
+                                                false)
                                         .validated())
                 .isInstanceOf(IllegalStateException.class);
+    }
+
+    // SEC-06: Finance on the pilot chain needs the pilot itself; on its own it refuses to start
+    // rather than being quietly ignored. Both off (the default) and both on are consistent.
+    @Test
+    void financeWithoutThePilot_failsFast_otherCombinationsAreConsistent() {
+        assertThatThrownBy(() -> flags(false, true).consistentFlags())
+                .isInstanceOf(IllegalStateException.class)
+                .hasMessageContaining("finance-enabled");
+        assertThat(flags(false, false).consistentFlags()).isNotNull();
+        assertThat(flags(true, false).consistentFlags()).isNotNull();
+        assertThat(flags(true, true).consistentFlags()).isNotNull();
+    }
+
+    private static HubSupabaseAuthProperties flags(boolean pilot, boolean finance) {
+        return new HubSupabaseAuthProperties(
+                pilot,
+                "https://example-ref.supabase.co",
+                KEY,
+                "authenticated",
+                Duration.ofSeconds(3),
+                finance);
     }
 }
