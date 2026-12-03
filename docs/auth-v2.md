@@ -36,8 +36,20 @@ before any controller:
 | 1 | Token: ES256/RS256 from `<HUB_SUPABASE_URL>/auth/v1/.well-known/jwks.json`, exact issuer, `aud` contains `authenticated`, `exp` required, 60 s skew, and **no `client_id`** (a token issued to an OAuth client such as an MCP connector is not a session, SEC-05a) | `supabase-auth` `SupabaseJwtDecoders` | 401 |
 | 2 | Subject: `sub` is a canonical UUID, 8-4-4-4-12 hex (`SUPABASE_USER`) | `SupabaseAuthenticationConverter` | 403 |
 | 3 | Admission: the caller's own `kori_app_access` row is exactly `approved`, read **on every request** through Supabase's Data API with the publishable key + the caller's own bearer token (no service key, no cache) | `HubAdmissionFilter`, `SupabaseDataApiAdmissionClient` | 403 not admitted / 503 authority unavailable |
-| 4 | Assurance: Inbox needs `aal2` (`SUPABASE_MFA`, decision H12); the probe accepts `aal1` | `HubSupabaseSecurityConfig` | 403 (MFA message) |
-| 5 | Ownership: every Inbox query scoped by the verified user id; another user's item is 404 | `InboxItemServiceImpl`, `HubCaller` | 404 |
+| 4 | Assurance: Inbox needs `aal2` (`SUPABASE_MFA`, decision H12); the probe accepts `aal1` | `HubRouteGroup` (declared), `HubSupabaseSecurityConfig` (enforced) | 403 (MFA message) |
+| 5 | Ownership: the controller takes the caller only from `HubCurrentUser` (member + the group's assurance re-checked, else 403); every Inbox query is scoped by that id; another user's item is 404 | `HubCurrentUser`, `InboxItemServiceImpl` | 404 |
+
+**Route groups (SEC-05b).** `HubRouteGroup` is the one place the chain's paths,
+method and assurance are declared: `SESSION` (`GET /api/hub/session`, `aal1`) and
+`INBOX` (`/api/hub/inbox-items/**`, `aal2`). The chain builds its matcher and
+rules from it, and `HubCurrentUser.requireUserId(auth, group)` re-checks the same
+assurance in the controller, so a routing mistake can't become access. Moving
+another area onto Supabase identity is one new group plus its controllers calling
+`HubCurrentUser`, with its own isolation tests; Finance and Vault are not on it
+yet and keep security-api's chain. Admission still grants only the exact
+`approved` status: every other value, including the public-registration
+lifecycle names (`provisioning_pending`, `deletion_pending`, `deleted`, even
+`active`), is 403 until the membership model (PUB-03) is decided.
 
 A feature flag selects the path; it never relaxes a gate. With the pilot on
 there is **no legacy-JWT fallback** on these paths (a valid security-api JWT

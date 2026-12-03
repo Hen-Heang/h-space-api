@@ -12,36 +12,42 @@ import org.springframework.security.oauth2.server.resource.authentication.JwtAut
 import org.springframework.stereotype.Component;
 
 /**
- * The verified caller's user id for the routes the Auth V2 pilot can take over (the Inbox). Exactly
- * one kind of caller is accepted, decided by configuration - never "try one, then the other":
+ * The one current-user resolver for routes the Auth V2 chain can own ({@link HubRouteGroup}): the
+ * verified caller's user id, or {@link AccessDeniedException} (403). Exactly one kind of caller is
+ * accepted, decided by configuration - never "try one, then the other":
  *
  * <ul>
  *   <li>pilot off (default): security-api's {@link UserPrincipal}, as before;
- *   <li>pilot on: a Supabase token that passed the pilot chain - admitted member with {@code aal2}.
- *       The chain already enforces this; checking it again here keeps a future routing mistake from
- *       turning into access.
+ *   <li>pilot on: a Supabase token that passed the chain - an admitted member ({@link
+ *       HubAuthorities#MEMBER}) with the group's assurance ({@code aal2} where {@link
+ *       HubRouteGroup#requiresMfa()}). The chain already enforces both; checking them again here
+ *       keeps a future routing mistake from turning into access.
  * </ul>
  *
- * Anything else is 403. The id never comes from a body, path or query parameter.
+ * The id never comes from a body, path or query parameter, and services scope every query by it. A
+ * missing token, a failed admission read (503) and a bad token (401) are answered by the chain
+ * before a controller runs; reaching here without a valid caller is a 403, never a 500.
  */
 @Component
 @EnableConfigurationProperties(HubSupabaseAuthProperties.class)
-public class HubCaller {
+public class HubCurrentUser {
 
     private final boolean supabasePilot;
 
-    public HubCaller(HubSupabaseAuthProperties properties) {
+    public HubCurrentUser(HubSupabaseAuthProperties properties) {
         this.supabasePilot = properties.enabled();
     }
 
-    public UUID inboxUserId(Authentication authentication) {
+    public UUID requireUserId(Authentication authentication, HubRouteGroup group) {
         if (supabasePilot) {
             if (authentication instanceof JwtAuthenticationToken token
                     && has(token, HubAuthorities.MEMBER)
-                    && has(token, SupabaseAuthenticationConverter.MFA)) {
-                return SupabaseSession.userId(token.getToken());
+                    && (!group.requiresMfa() || has(token, SupabaseAuthenticationConverter.MFA))) {
+                return SupabaseSession.tryUserId(token.getToken())
+                        .orElseThrow(() -> new AccessDeniedException("No verified user id"));
             }
-            throw new AccessDeniedException("Not an admitted H-Space member with aal2");
+            throw new AccessDeniedException(
+                    "Not an admitted H-Space member with the assurance this route needs");
         }
         if (authentication != null
                 && authentication.getPrincipal() instanceof UserPrincipal principal) {
