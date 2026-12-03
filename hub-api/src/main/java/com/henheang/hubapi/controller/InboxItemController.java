@@ -2,7 +2,8 @@ package com.henheang.hubapi.controller;
 
 import com.henheang.hubapi.payload.inbox.InboxItemPatchRequest;
 import com.henheang.hubapi.payload.inbox.InboxItemRequest;
-import com.henheang.hubapi.security.HubCaller;
+import com.henheang.hubapi.security.HubCurrentUser;
+import com.henheang.hubapi.security.HubRouteGroup;
 import com.henheang.hubapi.service.InboxItemService;
 import com.henheang.securityapi.controller.BaseController;
 import io.swagger.v3.oas.annotations.Operation;
@@ -23,7 +24,8 @@ import org.springframework.web.bind.annotation.RestController;
 
 // Quick Capture Inbox. The owner always comes from the verified token, never the
 // body; another user's item answers 404. Which token - security-api's or, with
-// the Auth V2 pilot on, Supabase's - is decided by configuration (HubCaller).
+// the Auth V2 pilot on, Supabase's with aal2 - is decided by configuration
+// (HubCurrentUser, route group INBOX).
 @RestController
 @RequestMapping("/api/hub/inbox-items")
 @RequiredArgsConstructor
@@ -31,7 +33,7 @@ import org.springframework.web.bind.annotation.RestController;
 public class InboxItemController extends BaseController {
 
     private final InboxItemService inboxItemService;
-    private final HubCaller hubCaller;
+    private final HubCurrentUser currentUser;
 
     @Operation(
             summary = "List inbox items",
@@ -45,17 +47,17 @@ public class InboxItemController extends BaseController {
             @RequestParam(required = false) String itemType,
             @RequestParam(required = false) String q,
             @RequestParam(required = false) Integer limit) {
-        return ok(inboxItemService.list(hubCaller.inboxUserId(caller), status, itemType, q, limit));
+        return ok(inboxItemService.list(userId(caller), status, itemType, q, limit));
     }
 
     @GetMapping("/{id}")
     public Object get(Authentication caller, @PathVariable UUID id) {
-        return ok(inboxItemService.get(hubCaller.inboxUserId(caller), id));
+        return ok(inboxItemService.get(userId(caller), id));
     }
 
     @PostMapping
     public Object create(Authentication caller, @Valid @RequestBody InboxItemRequest request) {
-        return ok(inboxItemService.create(hubCaller.inboxUserId(caller), request));
+        return ok(inboxItemService.create(userId(caller), request));
     }
 
     @Operation(
@@ -69,12 +71,16 @@ public class InboxItemController extends BaseController {
             Authentication caller,
             @PathVariable UUID id,
             @Valid @RequestBody InboxItemPatchRequest request) {
-        return ok(inboxItemService.update(hubCaller.inboxUserId(caller), id, request));
+        return ok(inboxItemService.update(userId(caller), id, request));
     }
 
     @DeleteMapping("/{id}")
     public Object delete(Authentication caller, @PathVariable UUID id) {
-        inboxItemService.delete(hubCaller.inboxUserId(caller), id);
+        inboxItemService.delete(userId(caller), id);
         return ok();
+    }
+
+    private UUID userId(Authentication caller) {
+        return currentUser.requireUserId(caller, HubRouteGroup.INBOX);
     }
 }

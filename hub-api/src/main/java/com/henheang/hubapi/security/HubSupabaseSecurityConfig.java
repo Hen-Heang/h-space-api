@@ -17,6 +17,7 @@ import org.springframework.core.Ordered;
 import org.springframework.core.annotation.Order;
 import org.springframework.http.HttpMethod;
 import org.springframework.security.authorization.AuthorityAuthorizationManager;
+import org.springframework.security.authorization.AuthorizationManager;
 import org.springframework.security.authorization.AuthorizationManagers;
 import org.springframework.security.config.annotation.web.builders.HttpSecurity;
 import org.springframework.security.config.annotation.web.configurers.AbstractHttpConfigurer;
@@ -24,6 +25,7 @@ import org.springframework.security.config.http.SessionCreationPolicy;
 import org.springframework.security.oauth2.jwt.JwtDecoder;
 import org.springframework.security.oauth2.server.resource.web.authentication.BearerTokenAuthenticationFilter;
 import org.springframework.security.web.SecurityFilterChain;
+import org.springframework.security.web.access.intercept.RequestAuthorizationContext;
 import org.springframework.web.cors.CorsConfigurationSource;
 
 /**
@@ -41,19 +43,20 @@ import org.springframework.web.cors.CorsConfigurationSource;
  *   <li>subject: a UUID {@code sub} ({@code SUPABASE_USER}) - else 403;
  *   <li>admission: a current {@code approved} row ({@link HubAdmissionFilter}) - else 403, or 503
  *       if it can't be read;
- *   <li>assurance: {@code aal2} for the Inbox ({@code SUPABASE_MFA}, decision H12); the session
- *       probe accepts {@code aal1} so the web app can send the user to their code.
+ *   <li>assurance: per {@link HubRouteGroup} - {@code aal2} for the Inbox ({@code SUPABASE_MFA},
+ *       decision H12); the session probe accepts {@code aal1} so the web app can send the user to
+ *       their code.
  * </ol>
  *
- * Ownership is the fifth: services scope every query by the verified user id.
+ * Ownership is the fifth: controllers take the caller from {@link HubCurrentUser} and services
+ * scope every query by that id. Paths, methods and assurance all come from {@link HubRouteGroup};
+ * anything else this chain matches is denied.
  */
 @Configuration
 @ConditionalOnProperty(name = "hub.supabase-auth.enabled", havingValue = "true")
 public class HubSupabaseSecurityConfig {
 
-    static final String SESSION_PATH = "/api/hub/session";
-    static final String INBOX_PATH = "/api/hub/inbox-items";
-    static final String[] PILOT_PATHS = {SESSION_PATH, INBOX_PATH, INBOX_PATH + "/**"};
+    static final String[] PILOT_PATHS = HubRouteGroup.allPaths();
 
     /**
      * The project's published keys, fetched lazily and cached. Its own bean so tests can swap it.
@@ -110,21 +113,23 @@ public class HubSupabaseSecurityConfig {
                 .logout(AbstractHttpConfigurer::disable)
                 .anonymous(AbstractHttpConfigurer::disable)
                 .authorizeHttpRequests(
-                        requests ->
-                                requests.requestMatchers(HttpMethod.OPTIONS, PILOT_PATHS)
-                                        .permitAll()
-                                        .requestMatchers(HttpMethod.GET, SESSION_PATH)
-                                        .hasAuthority(HubAuthorities.MEMBER)
-                                        .requestMatchers(INBOX_PATH, INBOX_PATH + "/**")
-                                        .access(
-                                                AuthorizationManagers.allOf(
-                                                        AuthorityAuthorizationManager.hasAuthority(
-                                                                HubAuthorities.MEMBER),
-                                                        AuthorityAuthorizationManager.hasAuthority(
-                                                                SupabaseAuthenticationConverter
-                                                                        .MFA)))
-                                        .anyRequest()
-                                        .denyAll())
+                        requests -> {
+                            requests.requestMatchers(HttpMethod.OPTIONS, PILOT_PATHS).permitAll();
+                            for (HubRouteGroup group : HubRouteGroup.values()) {
+                                var route =
+                                        group.method()
+                                                .map(
+                                                        m ->
+                                                                requests.requestMatchers(
+                                                                        m, group.paths()))
+                                                .orElseGet(
+                                                        () ->
+                                                                requests.requestMatchers(
+                                                                        group.paths()));
+                                route.access(rule(group));
+                            }
+                            requests.anyRequest().denyAll();
+                        })
                 .oauth2ResourceServer(
                         oauth ->
                                 oauth.jwt(
@@ -142,5 +147,17 @@ public class HubSupabaseSecurityConfig {
                         new HubAdmissionFilter(admissionClient, errors),
                         BearerTokenAuthenticationFilter.class);
         return http.build();
+    }
+
+    /** Admitted member, plus {@code aal2} where the group requires it. */
+    static AuthorizationManager<RequestAuthorizationContext> rule(HubRouteGroup group) {
+        AuthorizationManager<RequestAuthorizationContext> member =
+                AuthorityAuthorizationManager.hasAuthority(HubAuthorities.MEMBER);
+        if (!group.requiresMfa()) {
+            return member;
+        }
+        return AuthorizationManagers.allOf(
+                member,
+                AuthorityAuthorizationManager.hasAuthority(SupabaseAuthenticationConverter.MFA));
     }
 }

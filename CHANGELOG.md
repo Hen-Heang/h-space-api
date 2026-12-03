@@ -8,6 +8,19 @@ project has no released versions yet, so everything lives under
 ## [Unreleased]
 
 ### Added
+- SEC-05b: one current-user resolver and a route-group registry for the Auth
+  V2 chain in hub-api. `HubRouteGroup` declares each group's paths, method and
+  assurance (`SESSION` aal1, `INBOX` aal2); `HubSupabaseSecurityConfig` builds
+  its matcher and rules from it instead of a hard-coded array.
+  `HubCaller.inboxUserId` became `HubCurrentUser.requireUserId(auth, group)`,
+  used by the Inbox and the session probe; it re-checks membership and the
+  group's assurance (403 otherwise, never a 500 on a bad subject). No route,
+  status code or response changes; Finance and Vault untouched. Tests:
+  resolver and registry unit tests, and pilot cases proving lifecycle
+  statuses other than `approved` are 403 with nothing written, an unverified
+  identity without membership is 403 whatever its `user_metadata` claims, a
+  body `userId` is ignored, and Inbox search never returns another user's
+  items.
 - Auth V2 pilot in hub-api (`docs/auth-v2.md`), **off by default**
   (`HUB_SUPABASE_AUTH_ENABLED`): a separate, precedence-first security chain
   for `GET /api/hub/session` (new probe) and `/api/hub/inbox-items/**` that

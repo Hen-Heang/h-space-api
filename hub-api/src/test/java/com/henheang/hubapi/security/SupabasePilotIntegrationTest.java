@@ -33,6 +33,7 @@ import com.nimbusds.jwt.JWTClaimsSet;
 import com.nimbusds.jwt.SignedJWT;
 import com.sun.net.httpserver.HttpExchange;
 import com.sun.net.httpserver.HttpServer;
+import jakarta.persistence.EntityManager;
 import jakarta.servlet.http.Cookie;
 import java.io.IOException;
 import java.net.InetSocketAddress;
@@ -108,6 +109,7 @@ class SupabasePilotIntegrationTest {
     @Autowired private MockMvc mvc;
     @Autowired private ObjectMapper objectMapper;
     @Autowired private JdbcTemplate jdbc;
+    @Autowired private EntityManager entityManager;
     @Autowired private UserRepository userRepository;
     @Autowired private JwtTokenProvider legacyTokens;
 
@@ -183,6 +185,34 @@ class SupabasePilotIntegrationTest {
     void unknownAdmissionStatus_isNotMembership() throws Exception {
         ADMISSION.put(alice.toString(), "APPROVED");
         expectForbidden(send(get(SESSION), token(alice, "aal2")));
+    }
+
+    // SEC-05b / note 17 lifecycle: until the membership model (PUB-03) is decided, only the
+    // exact current "approved" grants access. Every lifecycle state the public-registration
+    // design names other than active - and "active" itself, not yet granted - is 403 on every
+    // route group, with no anchor row or item written.
+    @Test
+    void lifecycleStatusesOtherThanApproved_are403_andWriteNothing() throws Exception {
+        for (String status :
+                List.of(
+                        "pending",
+                        "pending_email_verification",
+                        "provisioning_pending",
+                        "deletion_pending",
+                        "deleted",
+                        "active",
+                        "")) {
+            ADMISSION.put(alice.toString(), status);
+            expectForbidden(send(get(SESSION), token(alice, "aal2")));
+            expectForbidden(send(get(INBOX), token(alice, "aal2")));
+            expectForbidden(
+                    send(
+                            post(INBOX),
+                            token(alice, "aal2"),
+                            Map.of("content", "x", "itemType", "note")));
+        }
+        assertThat(appUserRows(alice)).isZero();
+        assertThat(countItems()).isZero();
     }
 
     // ACC-06: headers arrive but the body stalls - the deadline still covers the whole reply
@@ -481,6 +511,84 @@ class SupabasePilotIntegrationTest {
                 .andExpect(jsonPath("$.data.content").value("alice only"));
     }
 
+    // SEC-05b / note 17 persona "Unverified": provisioning happens only after verification, so an
+    // unverified identity has no membership row. Its token is otherwise valid, and claims it
+    // controls (user_metadata, a role) are never read as authority: 403, nothing written.
+    @Test
+    void unverifiedIdentity_withoutMembership_is403_metadataIgnored() throws Exception {
+        UUID unverified = UUID.randomUUID(); // no admission row
+        String token =
+                token(
+                        unverified,
+                        "aal2",
+                        c ->
+                                c.claim(
+                                                "user_metadata",
+                                                Map.of(
+                                                        "email_verified",
+                                                        true,
+                                                        "role",
+                                                        "admin",
+                                                        "hspace_status",
+                                                        "approved"))
+                                        .claim("role", "service_role"));
+        expectForbidden(send(get(SESSION), token));
+        expectForbidden(send(get(INBOX), token));
+        expectForbidden(send(post(INBOX), token, Map.of("content", "x", "itemType", "note")));
+        assertThat(appUserRows(unverified)).isZero();
+    }
+
+    // SEC-05b: the owner comes only from the token. A body naming another user is ignored - the
+    // item belongs to the caller and the other user never sees it.
+    @Test
+    void inbox_bodyOwnerField_isIgnored() throws Exception {
+        String aliceToken = token(alice, "aal2");
+        send(
+                        post(INBOX),
+                        aliceToken,
+                        Map.of(
+                                "content",
+                                "owned by the caller",
+                                "itemType",
+                                "note",
+                                "userId",
+                                bob.toString(),
+                                "user_id",
+                                bob.toString()))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.data.userId").doesNotExist());
+        assertThat(itemsOwnedBy(alice)).isEqualTo(1);
+        assertThat(itemsOwnedBy(bob)).isZero();
+        assertThat(appUserRows(bob)).isZero();
+        send(get(INBOX), token(bob, "aal2"))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.data", hasSize(0)));
+    }
+
+    // SEC-05b / note 17 "search": full-text search is scoped to the caller. Both users store the
+    // same word; each search returns only their own item.
+    @Test
+    void inbox_search_neverReturnsOtherUsersItems() throws Exception {
+        String aliceToken = token(alice, "aal2");
+        String bobToken = token(bob, "aal2");
+        send(post(INBOX), aliceToken, Map.of("content", "zephyr alice note", "itemType", "note"))
+                .andExpect(status().isOk());
+        send(post(INBOX), bobToken, Map.of("content", "zephyr bob note", "itemType", "note"))
+                .andExpect(status().isOk());
+
+        send(get(INBOX).param("q", "zephyr"), aliceToken)
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.data", hasSize(1)))
+                .andExpect(jsonPath("$.data[0].content").value("zephyr alice note"));
+        send(get(INBOX).param("q", "zephyr"), bobToken)
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.data", hasSize(1)))
+                .andExpect(jsonPath("$.data[0].content").value("zephyr bob note"));
+        send(get(INBOX).param("q", "bob"), aliceToken)
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.data", hasSize(0)));
+    }
+
     // ISO-08: error bodies carry no exception class, stack or library text.
     @Test
     void errorBodies_leakNoInternals() throws Exception {
@@ -526,6 +634,14 @@ class SupabasePilotIntegrationTest {
         Integer n =
                 jdbc.queryForObject(
                         "SELECT count(*) FROM app_users WHERE id = ?", Integer.class, id);
+        return n == null ? 0 : n;
+    }
+
+    private int itemsOwnedBy(UUID id) {
+        entityManager.flush(); // the JPA insert is pending in this test's transaction
+        Integer n =
+                jdbc.queryForObject(
+                        "SELECT count(*) FROM inbox_items WHERE user_id = ?", Integer.class, id);
         return n == null ? 0 : n;
     }
 
