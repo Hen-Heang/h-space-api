@@ -150,7 +150,7 @@ project(':security-api') {
         implementation "io.jsonwebtoken:jjwt-jackson:${jjwtVersion}"
 
         // Rate limiting
-        implementation 'com.bucket4j:bucket4j_jdk17-core:8.22.0'
+        implementation 'com.bucket4j:bucket4j_jdk17-core:8.23.0'
 
         // TOTP-based MFA (Google Authenticator / Authy compatible)
         implementation 'dev.samstevens.totp:totp:1.7.1'
