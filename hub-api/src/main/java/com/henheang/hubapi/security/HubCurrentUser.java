@@ -13,15 +13,15 @@ import org.springframework.stereotype.Component;
 
 /**
  * The one current-user resolver for routes the Auth V2 chain can own ({@link HubRouteGroup}): the
- * verified caller's user id, or {@link AccessDeniedException} (403). Exactly one kind of caller is
- * accepted, decided by configuration - never "try one, then the other":
+ * verified caller's user id, or {@link AccessDeniedException} (403). Per group, exactly one kind of
+ * caller is accepted, decided by configuration - never "try one, then the other":
  *
  * <ul>
- *   <li>pilot off (default): security-api's {@link UserPrincipal}, as before;
- *   <li>pilot on: a Supabase token that passed the chain - an admitted member ({@link
- *       HubAuthorities#MEMBER}) with the group's assurance ({@code aal2} where {@link
- *       HubRouteGroup#requiresMfa()}). The chain already enforces both; checking them again here
- *       keeps a future routing mistake from turning into access.
+ *   <li>group not owned by the chain (pilot off, or an opt-in group whose own flag is off):
+ *       security-api's {@link UserPrincipal}, as before;
+ *   <li>group owned: a Supabase token that passed the chain - an admitted member ({@link
+ *       HubAuthorities#MEMBER}) with the group's assurance. The chain already enforces both;
+ *       checking them again here keeps a future routing mistake from turning into access.
  * </ul>
  *
  * The id never comes from a body, path or query parameter, and services scope every query by it. A
@@ -32,17 +32,17 @@ import org.springframework.stereotype.Component;
 @EnableConfigurationProperties(HubSupabaseAuthProperties.class)
 public class HubCurrentUser {
 
-    private final boolean supabasePilot;
+    private final HubSupabaseAuthProperties properties;
 
     public HubCurrentUser(HubSupabaseAuthProperties properties) {
-        this.supabasePilot = properties.enabled();
+        this.properties = properties.consistentFlags();
     }
 
     public UUID requireUserId(Authentication authentication, HubRouteGroup group) {
-        if (supabasePilot) {
+        if (group.ownedBy(properties)) {
             if (authentication instanceof JwtAuthenticationToken token
                     && has(token, HubAuthorities.MEMBER)
-                    && (!group.requiresMfa() || has(token, SupabaseAuthenticationConverter.MFA))) {
+                    && meetsAssurance(token, group)) {
                 return SupabaseSession.tryUserId(token.getToken())
                         .orElseThrow(() -> new AccessDeniedException("No verified user id"));
             }
@@ -54,6 +54,14 @@ public class HubCurrentUser {
             return principal.getId();
         }
         throw new AccessDeniedException("Not a signed-in user");
+    }
+
+    private static boolean meetsAssurance(Authentication auth, HubRouteGroup group) {
+        return switch (group.assurance()) {
+            case AAL1 -> true;
+            case AAL2 -> has(auth, SupabaseAuthenticationConverter.MFA);
+            case AAL2_IF_ENROLLED -> has(auth, HubAuthorities.MFA_REQUIREMENT_MET);
+        };
     }
 
     private static boolean has(Authentication auth, String authority) {

@@ -29,8 +29,15 @@ class HubCurrentUserTest {
     private static final String USER = SupabaseAuthenticationConverter.USER;
     private static final String MFA = SupabaseAuthenticationConverter.MFA;
 
-    private final HubCurrentUser pilotOn = new HubCurrentUser(properties(true));
-    private final HubCurrentUser pilotOff = new HubCurrentUser(properties(false));
+    private static final String MFA_MET = HubAuthorities.MFA_REQUIREMENT_MET;
+
+    /** The groups the chain owns with the pilot on and Finance's own flag off. */
+    private static final List<HubRouteGroup> PILOT_GROUPS =
+            List.of(HubRouteGroup.SESSION, HubRouteGroup.INBOX);
+
+    private final HubCurrentUser pilotOn = new HubCurrentUser(properties(true, false));
+    private final HubCurrentUser financeOn = new HubCurrentUser(properties(true, true));
+    private final HubCurrentUser pilotOff = new HubCurrentUser(properties(false, false));
     private final UUID alice = UUID.randomUUID();
 
     // ---- pilot on: Supabase tokens only ------------------------------------------------
@@ -38,7 +45,7 @@ class HubCurrentUserTest {
     @Test
     void pilotOn_admittedAal2_getsTheSubject_onEveryGroup() {
         Authentication auth = supabase(alice.toString(), USER, MFA, MEMBER);
-        for (HubRouteGroup group : HubRouteGroup.values()) {
+        for (HubRouteGroup group : PILOT_GROUPS) {
             assertThat(pilotOn.requireUserId(auth, group)).isEqualTo(alice);
         }
     }
@@ -53,14 +60,14 @@ class HubCurrentUserTest {
     @Test
     void pilotOn_verifiedButNotAdmitted_isDenied_evenWithAal2() {
         Authentication auth = supabase(alice.toString(), USER, MFA);
-        for (HubRouteGroup group : HubRouteGroup.values()) {
+        for (HubRouteGroup group : PILOT_GROUPS) {
             assertDenied(pilotOn, auth, group);
         }
     }
 
     @Test
     void pilotOn_legacyPrincipal_orNoCaller_isDenied() {
-        for (HubRouteGroup group : HubRouteGroup.values()) {
+        for (HubRouteGroup group : PILOT_GROUPS) {
             assertDenied(pilotOn, legacy(alice), group);
             assertDenied(pilotOn, null, group);
         }
@@ -88,6 +95,61 @@ class HubCurrentUserTest {
         Authentication auth = supabase(alice.toString(), USER, MFA, MEMBER);
         assertDenied(pilotOff, auth, HubRouteGroup.INBOX);
         assertDenied(pilotOff, null, HubRouteGroup.INBOX);
+    }
+
+    // ---- Finance (SEC-06): its own flag, on top of the pilot -----------------------------
+
+    @Test
+    void financeFlagOff_finance_staysLegacy_evenWithThePilotOn() {
+        assertThat(pilotOn.requireUserId(legacy(alice), HubRouteGroup.FINANCE)).isEqualTo(alice);
+        Authentication supabase = supabase(alice.toString(), USER, MFA, MEMBER, MFA_MET);
+        assertDenied(pilotOn, supabase, HubRouteGroup.FINANCE);
+        assertThat(pilotOff.requireUserId(legacy(alice), HubRouteGroup.FINANCE)).isEqualTo(alice);
+        assertDenied(pilotOff, supabase, HubRouteGroup.FINANCE);
+    }
+
+    @Test
+    void financeFlagOn_memberWhoMeetsTheMfaRule_getsTheSubject_aal1OrAal2() {
+        assertThat(
+                        financeOn.requireUserId(
+                                supabase(alice.toString(), USER, MEMBER, MFA_MET),
+                                HubRouteGroup.FINANCE))
+                .isEqualTo(alice);
+        assertThat(
+                        financeOn.requireUserId(
+                                supabase(alice.toString(), USER, MFA, MEMBER, MFA_MET),
+                                HubRouteGroup.FINANCE))
+                .isEqualTo(alice);
+    }
+
+    // The rule's authority is granted only by the admission filter on Finance routes, so an aal2
+    // token without it (e.g. a routing mistake that skipped the filter's check) is still denied.
+    @Test
+    void financeFlagOn_withoutTheFiltersMfaVerdict_isDenied_evenWithAal2() {
+        assertDenied(
+                financeOn, supabase(alice.toString(), USER, MFA, MEMBER), HubRouteGroup.FINANCE);
+        assertDenied(financeOn, supabase(alice.toString(), USER, MEMBER), HubRouteGroup.FINANCE);
+    }
+
+    @Test
+    void financeFlagOn_notAMember_orLegacy_orNoCaller_isDenied() {
+        assertDenied(
+                financeOn, supabase(alice.toString(), USER, MFA, MFA_MET), HubRouteGroup.FINANCE);
+        assertDenied(financeOn, legacy(alice), HubRouteGroup.FINANCE);
+        assertDenied(financeOn, null, HubRouteGroup.FINANCE);
+    }
+
+    @Test
+    void financeFlagOn_leavesSessionAndInboxRulesUnchanged() {
+        Authentication aal1 = supabase(alice.toString(), USER, MEMBER, MFA_MET);
+        assertThat(financeOn.requireUserId(aal1, HubRouteGroup.SESSION)).isEqualTo(alice);
+        assertDenied(financeOn, aal1, HubRouteGroup.INBOX); // MFA_MET is not aal2
+    }
+
+    @Test
+    void financeFlagWithoutThePilot_refusesToStart() {
+        assertThatThrownBy(() -> new HubCurrentUser(properties(false, true)))
+                .isInstanceOf(IllegalStateException.class);
     }
 
     // ---- helpers ------------------------------------------------------------------------
@@ -120,12 +182,13 @@ class HubCurrentUserTest {
         return new UsernamePasswordAuthenticationToken(principal, null, principal.getAuthorities());
     }
 
-    private static HubSupabaseAuthProperties properties(boolean enabled) {
+    private static HubSupabaseAuthProperties properties(boolean enabled, boolean finance) {
         return new HubSupabaseAuthProperties(
                 enabled,
                 "https://example-ref.supabase.co",
                 "sb_publishable_synthetic_test_only",
                 "authenticated",
-                Duration.ofSeconds(3));
+                Duration.ofSeconds(3),
+                finance);
     }
 }

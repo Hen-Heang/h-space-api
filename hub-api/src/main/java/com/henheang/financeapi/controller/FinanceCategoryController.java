@@ -4,14 +4,15 @@ import com.henheang.financeapi.payload.IdResponse;
 import com.henheang.financeapi.payload.lookup.CategoryPatchRequest;
 import com.henheang.financeapi.payload.lookup.CategoryRequest;
 import com.henheang.financeapi.service.FinanceCategoryService;
+import com.henheang.hubapi.security.HubCurrentUser;
+import com.henheang.hubapi.security.HubRouteGroup;
 import com.henheang.securityapi.controller.BaseController;
-import com.henheang.securityapi.security.UserPrincipal;
 import io.swagger.v3.oas.annotations.Operation;
 import io.swagger.v3.oas.annotations.tags.Tag;
 import jakarta.validation.Valid;
 import java.util.UUID;
 import lombok.RequiredArgsConstructor;
-import org.springframework.security.core.annotation.AuthenticationPrincipal;
+import org.springframework.security.core.Authentication;
 import org.springframework.web.bind.annotation.DeleteMapping;
 import org.springframework.web.bind.annotation.GetMapping;
 import org.springframework.web.bind.annotation.PatchMapping;
@@ -31,11 +32,12 @@ import org.springframework.web.bind.annotation.RestController;
 public class FinanceCategoryController extends BaseController {
 
     private final FinanceCategoryService categoryService;
+    private final HubCurrentUser currentUser;
 
     @Operation(summary = "List categories", description = "The caller's categories, by name.")
     @GetMapping
-    public Object list(@AuthenticationPrincipal UserPrincipal principal) {
-        return ok(categoryService.list(principal.getId()));
+    public Object list(Authentication caller) {
+        return ok(categoryService.list(userId(caller)));
     }
 
     @Operation(
@@ -44,10 +46,8 @@ public class FinanceCategoryController extends BaseController {
                     "type defaults to expense; icon, color and spendingClass to null. A name the"
                             + " caller already uses (ignoring case) answers 409.")
     @PostMapping
-    public Object create(
-            @AuthenticationPrincipal UserPrincipal principal,
-            @Valid @RequestBody CategoryRequest request) {
-        return ok(categoryService.create(principal.getId(), request));
+    public Object create(Authentication caller, @Valid @RequestBody CategoryRequest request) {
+        return ok(categoryService.create(userId(caller), request));
     }
 
     @Operation(
@@ -57,15 +57,21 @@ public class FinanceCategoryController extends BaseController {
                             + " explicit null clears icon, color or spendingClass.")
     @PatchMapping("/{id}")
     public Object update(
-            @AuthenticationPrincipal UserPrincipal principal,
+            Authentication caller,
             @PathVariable UUID id,
             @Valid @RequestBody CategoryPatchRequest request) {
-        return ok(categoryService.update(principal.getId(), id, request));
+        return ok(categoryService.update(userId(caller), id, request));
     }
 
     @DeleteMapping("/{id}")
-    public Object delete(@AuthenticationPrincipal UserPrincipal principal, @PathVariable UUID id) {
-        categoryService.delete(principal.getId(), id);
+    public Object delete(Authentication caller, @PathVariable UUID id) {
+        categoryService.delete(userId(caller), id);
         return ok(new IdResponse(id));
+    }
+
+    // The caller's id: security-api's JWT, or a Supabase session once Finance is on the
+    // Auth V2 chain (HubRouteGroup.FINANCE) - one kind per configuration, never both.
+    private UUID userId(Authentication caller) {
+        return currentUser.requireUserId(caller, HubRouteGroup.FINANCE);
     }
 }

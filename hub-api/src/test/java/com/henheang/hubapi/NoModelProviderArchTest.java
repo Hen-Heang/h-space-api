@@ -24,8 +24,9 @@ class NoModelProviderArchTest {
 
     private static final Set<String> OUTBOUND_ALLOWED =
             Set.of(
-                    // Auth V2 pilot admission: GET <supabase>/rest/v1/kori_app_access with the
-                    // caller's own token (off unless HUB_SUPABASE_AUTH_ENABLED=true).
+                    // Auth V2 pilot admission: GET <supabase>/rest/v1/kori_app_access, and the
+                    // Finance MFA rule: POST <supabase>/rest/v1/rpc/kori_mfa_requirement_met,
+                    // both with the caller's own token (off unless HUB_SUPABASE_AUTH_ENABLED=true).
                     "com.henheang.hubapi.security.SupabaseDataApiAdmissionClient",
                     // Supabase's published signing keys (JWKS), public keys only.
                     "com.henheang.supabaseauth.SupabaseJwtDecoders",

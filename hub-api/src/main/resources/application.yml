@@ -26,6 +26,10 @@ hub:
     publishable-key: ${HUB_SUPABASE_PUBLISHABLE_KEY:}
     audience: ${HUB_SUPABASE_AUDIENCE:authenticated}
     admission-timeout: ${HUB_SUPABASE_ADMISSION_TIMEOUT:3s}
+    # SEC-06: Finance (/api/finance/**) on the pilot chain too - aal2 if the user
+    # has a verified authenticator, asked of kori_mfa_requirement_met per request.
+    # Needs enabled=true, else startup fails. OFF in production.
+    finance-enabled: ${HUB_SUPABASE_FINANCE_ENABLED:false}
   vault:
     # Step-up (a fresh authenticator or backup code) for vault reset and
     # keyset replacement. A code that is sent is always verified; this makes

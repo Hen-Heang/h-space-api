@@ -23,7 +23,11 @@ import org.springframework.boot.context.properties.bind.DefaultValue;
  * @param publishableKey the project's publishable key, sent as {@code apikey} with the caller's own
  *     bearer token to read the caller's own admission row ({@code HUB_SUPABASE_PUBLISHABLE_KEY})
  * @param audience the {@code aud} a token must carry; Supabase uses {@code authenticated}
- * @param admissionTimeout how long one admission lookup may take before the request gets 503
+ * @param admissionTimeout how long one admission lookup (and one MFA-enrollment lookup) may take
+ *     before the request gets 503
+ * @param financeEnabled moves the Finance area ({@code /api/finance/**}) onto the pilot chain too
+ *     ({@code HUB_SUPABASE_FINANCE_ENABLED}). Needs {@code enabled}: on its own it refuses to
+ *     start, so a half-set configuration is visible rather than quietly ignored
  */
 @ConfigurationProperties("hub.supabase-auth")
 public record HubSupabaseAuthProperties(
@@ -31,7 +35,21 @@ public record HubSupabaseAuthProperties(
         String url,
         String publishableKey,
         @DefaultValue("authenticated") String audience,
-        @DefaultValue("3s") Duration admissionTimeout) {
+        @DefaultValue("3s") Duration admissionTimeout,
+        @DefaultValue("false") boolean financeEnabled) {
+
+    /**
+     * Fails startup on flags that contradict each other, whether or not the pilot is on: Finance on
+     * the pilot chain without the pilot itself.
+     */
+    public HubSupabaseAuthProperties consistentFlags() {
+        if (financeEnabled && !enabled) {
+            throw new IllegalStateException(
+                    "hub.supabase-auth.finance-enabled (HUB_SUPABASE_FINANCE_ENABLED) needs"
+                            + " hub.supabase-auth.enabled (HUB_SUPABASE_AUTH_ENABLED)");
+        }
+        return this;
+    }
 
     /** The project URL without a trailing slash. */
     public String normalizedUrl() {

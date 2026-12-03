@@ -6,7 +6,12 @@ deployed app (package `com.henheang.financeapi`, migrations
 `hub-api/src/main/resources/db/finance-migration/`, history table
 `flyway_finance_schema_history`); before that it was a separate
 `finance-api` module on port 8083. It is secured by `security-api`'s JWTs
-like the hub area. Swagger group: `finance` (`/api/finance/**`). The
+like the hub area — unless both `HUB_SUPABASE_AUTH_ENABLED` and
+`HUB_SUPABASE_FINANCE_ENABLED` are on, when it takes Supabase access tokens
+only, with admission and "aal2 if enrolled" (SEC-06 Phase A, sandbox only;
+see [Auth V2 § Finance](auth-v2.md#finance-on-the-pilot-chain-sec-06-phase-a)).
+The controllers take the caller from `HubCurrentUser` either way. Swagger
+group: `finance` (`/api/finance/**`). The
 planning docs in `docs/finance/` still say `finance-api` — read that as
 this area of `hub-api`.
 

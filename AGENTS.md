@@ -71,8 +71,11 @@ feature-count-driven demos. Cross-repo context:
 - Auth V2 pilot (`docs/auth-v2.md`, off by default): with
   `HUB_SUPABASE_AUTH_ENABLED=true` hub-api's `/api/hub/session` and
   `/api/hub/inbox-items/**` take Supabase tokens only, with per-request
-  admission and aal2 for the Inbox. Never add a Supabase-then-legacy fallback
-  on one route, and don't widen it to Finance/Vault/auth without a decision.
+  admission and aal2 for the Inbox. Finance joins only with its own flag
+  `HUB_SUPABASE_FINANCE_ENABLED=true` on top (SEC-06 Phase A, owner decision
+  2026-12-03: aal2 if the user has a verified authenticator; sandbox only,
+  off in production). Never add a Supabase-then-legacy fallback on one
+  route, and don't widen it to Vault/auth without a decision.
 - Do not reintroduce the deleted `legacy/spring-jwt-auth` project.
 - Shared dependency versions live once in the root `build.gradle`
   `subprojects {}`, not per module.

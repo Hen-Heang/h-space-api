@@ -5,14 +5,15 @@ import com.henheang.financeapi.payload.transaction.BulkTransactionRequest;
 import com.henheang.financeapi.payload.transaction.TransactionListQuery;
 import com.henheang.financeapi.payload.transaction.TransactionRequest;
 import com.henheang.financeapi.service.FinanceTransactionService;
+import com.henheang.hubapi.security.HubCurrentUser;
+import com.henheang.hubapi.security.HubRouteGroup;
 import com.henheang.securityapi.controller.BaseController;
-import com.henheang.securityapi.security.UserPrincipal;
 import io.swagger.v3.oas.annotations.Operation;
 import io.swagger.v3.oas.annotations.tags.Tag;
 import jakarta.validation.Valid;
 import java.util.UUID;
 import lombok.RequiredArgsConstructor;
-import org.springframework.security.core.annotation.AuthenticationPrincipal;
+import org.springframework.security.core.Authentication;
 import org.springframework.web.bind.annotation.DeleteMapping;
 import org.springframework.web.bind.annotation.GetMapping;
 import org.springframework.web.bind.annotation.ModelAttribute;
@@ -34,6 +35,7 @@ import org.springframework.web.bind.annotation.RestController;
 public class FinanceTransactionController extends BaseController {
 
     private final FinanceTransactionService transactionService;
+    private final HubCurrentUser currentUser;
 
     @Operation(
             summary = "List transactions",
@@ -44,10 +46,8 @@ public class FinanceTransactionController extends BaseController {
                             + " date_asc, amount_desc, amount_asc), page (0-based). 20 per page;"
                             + " hasMore says whether another page exists.")
     @GetMapping
-    public Object list(
-            @AuthenticationPrincipal UserPrincipal principal,
-            @Valid @ModelAttribute TransactionListQuery query) {
-        return ok(transactionService.list(principal.getId(), query));
+    public Object list(Authentication caller, @Valid @ModelAttribute TransactionListQuery query) {
+        return ok(transactionService.list(userId(caller), query));
     }
 
     @Operation(
@@ -57,10 +57,8 @@ public class FinanceTransactionController extends BaseController {
                             + " exchangeRate; amountKrw is computed as originalAmount x"
                             + " exchangeRate rounded half-up, and any amountKrw sent is ignored.")
     @PostMapping
-    public Object create(
-            @AuthenticationPrincipal UserPrincipal principal,
-            @Valid @RequestBody TransactionRequest request) {
-        return ok(transactionService.create(principal.getId(), request));
+    public Object create(Authentication caller, @Valid @RequestBody TransactionRequest request) {
+        return ok(transactionService.create(userId(caller), request));
     }
 
     @Operation(
@@ -70,10 +68,10 @@ public class FinanceTransactionController extends BaseController {
                             + " paymentMethodId or note becomes null (Luyra's PATCH semantics).")
     @PatchMapping("/{id}")
     public Object update(
-            @AuthenticationPrincipal UserPrincipal principal,
+            Authentication caller,
             @PathVariable UUID id,
             @Valid @RequestBody TransactionRequest request) {
-        return ok(transactionService.update(principal.getId(), id, request));
+        return ok(transactionService.update(userId(caller), id, request));
     }
 
     @Operation(
@@ -84,10 +82,8 @@ public class FinanceTransactionController extends BaseController {
                             + " affected counts the rows that changed. Recategorize needs the"
                             + " caller's category, of a type that fits every selected row.")
     @PostMapping("/bulk")
-    public Object bulk(
-            @AuthenticationPrincipal UserPrincipal principal,
-            @Valid @RequestBody BulkTransactionRequest request) {
-        return ok(transactionService.bulk(principal.getId(), request));
+    public Object bulk(Authentication caller, @Valid @RequestBody BulkTransactionRequest request) {
+        return ok(transactionService.bulk(userId(caller), request));
     }
 
     @Operation(
@@ -98,15 +94,21 @@ public class FinanceTransactionController extends BaseController {
                             + " recency. type filters to income or expense.")
     @GetMapping("/suggestions")
     public Object suggestions(
-            @AuthenticationPrincipal UserPrincipal principal,
+            Authentication caller,
             @RequestParam(required = false) String q,
             @RequestParam(required = false) String type) {
-        return ok(transactionService.suggest(principal.getId(), q, type));
+        return ok(transactionService.suggest(userId(caller), q, type));
     }
 
     @DeleteMapping("/{id}")
-    public Object delete(@AuthenticationPrincipal UserPrincipal principal, @PathVariable UUID id) {
-        transactionService.delete(principal.getId(), id);
+    public Object delete(Authentication caller, @PathVariable UUID id) {
+        transactionService.delete(userId(caller), id);
         return ok(new IdResponse(id));
+    }
+
+    // The caller's id: security-api's JWT, or a Supabase session once Finance is on the
+    // Auth V2 chain (HubRouteGroup.FINANCE) - one kind per configuration, never both.
+    private UUID userId(Authentication caller) {
+        return currentUser.requireUserId(caller, HubRouteGroup.FINANCE);
     }
 }
