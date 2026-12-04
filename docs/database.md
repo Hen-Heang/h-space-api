@@ -18,7 +18,8 @@
   `security-api`'s, each with its **own** history table so their version
   numbers never collide: hub's (`hub-api/src/main/resources/db/hub-migration/`,
   currently `V1__vault.sql`, `V2__inbox_items.sql`, `V3__app_users.sql` (Auth V2
-  H4, proposed: `inbox_items.user_id` now references `app_users`, see
+  H4, merged 2026-11-27 and confirmed applied in the Railway sandbox:
+  `inbox_items.user_id` now references `app_users`, see
   `docs/auth-v2.md`), `V4__inbox_item_tombstones.sql` (P1-R1: id, owner and
   time of every Inbox delete, no content, written in the delete's own
   transaction so a cutover rollback can replay deletes; see
@@ -26,8 +27,9 @@
   and finance's (`hub-api/src/main/resources/db/finance-migration/`, currently
   `V1__finance_lookups.sql`, `V2__finance_transactions.sql` — V2 needs
   PostgreSQL 15+ for a column-list `ON DELETE SET NULL`;
-  `V3__finance_owner_app_users.sql` (SEC-06 Phase B: the four finance
-  `user_id` keys now reference `app_users`, see `docs/finance-api.md`);
+  `V3__finance_owner_app_users.sql` (SEC-06 Phase B, merged in #68: the four
+  finance `user_id` keys now reference `app_users`; whether the Railway
+  sandbox has applied it is not yet verified, see `docs/finance-api.md`);
   `flyway_finance_schema_history`). Their tables live in the same database and
   may reference `users(id)`; since hub V3 / finance V3, Inbox and Finance
   owners reference `app_users(id)` instead, and finance V3 relies on hub's
@@ -46,6 +48,12 @@
   references `security-api`'s migrations or `users`, and in production it has
   its own Neon project. Tests run in schema `engineering_api_test`. See
   `docs/engineering-api.md`.
+- The Auth V2 pilot also depends on two objects in the **Supabase** project
+  (shared with Orbit), not in this API's database: the `kori_app_access`
+  table and the `kori_mfa_requirement_met()` function. Their migrations live
+  in the `h-space` repo (`apps/web/supabase/migrations/`), and neither is
+  applied (SEC-06 Phase C, `docs/auth-v2.md`). Flyway here never touches
+  Supabase.
 - `jwt.secret` has a fallback default only in `local`/`dev`/`test` profiles
   for convenience; `prod` has no fallback and fails fast at startup if
   `JWT_SECRET` isn't set — externalize via env var for anything beyond local,
