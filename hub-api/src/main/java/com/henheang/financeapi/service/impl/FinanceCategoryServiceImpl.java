@@ -8,6 +8,7 @@ import com.henheang.financeapi.payload.lookup.CategoryResponse;
 import com.henheang.financeapi.repository.FinanceCategoryRepository;
 import com.henheang.financeapi.repository.LookupUsageRepository;
 import com.henheang.financeapi.service.FinanceCategoryService;
+import com.henheang.hubapi.repository.AppUserRepository;
 import com.henheang.securityapi.exception.BadRequestException;
 import com.henheang.securityapi.exception.ResourceNotFoundException;
 import java.util.List;
@@ -29,6 +30,7 @@ public class FinanceCategoryServiceImpl implements FinanceCategoryService {
 
     private final FinanceCategoryRepository categoryRepository;
     private final LookupUsageRepository usageRepository;
+    private final AppUserRepository appUserRepository;
 
     @Override
     @Transactional(readOnly = true)
@@ -41,6 +43,9 @@ public class FinanceCategoryServiceImpl implements FinanceCategoryService {
     @Override
     @Transactional
     public CategoryResponse create(UUID userId, CategoryRequest request) {
+        // The owner's anchor row (finance V3): a Supabase-only member has no users
+        // row. Same transaction, so a create that fails leaves no row behind.
+        appUserRepository.ensure(userId);
         rejectDuplicateName(userId, request.getName(), null);
 
         FinanceCategory category = new FinanceCategory();

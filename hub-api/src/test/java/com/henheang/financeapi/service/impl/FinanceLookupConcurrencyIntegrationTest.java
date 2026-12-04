@@ -53,9 +53,14 @@ class FinanceLookupConcurrencyIntegrationTest {
 
     @AfterEach
     void deleteUsers() {
-        // A real DELETE, cascading to their finance rows: User is
-        // soft-deleted (@SQLDelete), so deleteById would leave both behind.
-        createdUsers.forEach(id -> jdbcTemplate.update("DELETE FROM users WHERE id = ?", id));
+        // Finance rows belong to app_users since finance V3: deleting that
+        // row cascades to them. Then a real DELETE of the users row (User is
+        // soft-deleted via @SQLDelete, so deleteById would leave it behind).
+        createdUsers.forEach(
+                id -> {
+                    jdbcTemplate.update("DELETE FROM app_users WHERE id = ?", id);
+                    jdbcTemplate.update("DELETE FROM users WHERE id = ?", id);
+                });
     }
 
     private UUID newUser() {

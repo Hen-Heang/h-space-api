@@ -21,6 +21,7 @@ import com.henheang.financeapi.repository.TransactionFilter;
 import com.henheang.financeapi.repository.TransactionSort;
 import com.henheang.financeapi.repository.TransactionSuggestionRepository;
 import com.henheang.financeapi.service.FinanceTransactionService;
+import com.henheang.hubapi.repository.AppUserRepository;
 import com.henheang.securityapi.exception.BadRequestException;
 import com.henheang.securityapi.exception.ResourceNotFoundException;
 import java.math.BigDecimal;
@@ -65,6 +66,7 @@ public class FinanceTransactionServiceImpl implements FinanceTransactionService 
     private final FinancePaymentMethodRepository paymentMethodRepository;
     private final TransactionSuggestionRepository suggestionRepository;
     private final FinanceTime financeTime;
+    private final AppUserRepository appUserRepository;
 
     @Override
     @Transactional(readOnly = true)
@@ -104,6 +106,9 @@ public class FinanceTransactionServiceImpl implements FinanceTransactionService 
     @Override
     @Transactional
     public TransactionResponse create(UUID userId, TransactionRequest request) {
+        // The owner's anchor row (finance V3); see FinanceCategoryServiceImpl.create.
+        // Update and bulk only touch rows the caller already owns, so the row exists.
+        appUserRepository.ensure(userId);
         FinanceTransaction transaction = new FinanceTransaction();
         transaction.setUserId(userId);
         return write(userId, transaction, request);

@@ -37,10 +37,13 @@ How it works:
 - **Migrations.** Its own Flyway history: `db/finance-migration`, table
   `flyway_finance_schema_history`. `HubFlywayConfig` runs it last, after
   security-api's and hub's, in every profile. Migrations so far:
-  `V1__finance_lookups.sql` and `V2__finance_transactions.sql`. V2 needs
-  **PostgreSQL 15+** for `ON DELETE SET NULL (recurring_id)`.
-- **Ownership.** Every repository finder takes the caller's user id from
-  the JWT. Another user's id answers 404. `UserScopedRepositoryArchTest`
+  `V1__finance_lookups.sql`, `V2__finance_transactions.sql` and
+  `V3__finance_owner_app_users.sql`. V2 needs **PostgreSQL 15+** for
+  `ON DELETE SET NULL (recurring_id)`. V3 needs hub's `app_users` (hub V3),
+  which is why the finance set runs last.
+- **Ownership.** Owners are `app_users` rows
+  ([below](#ownership-identity-sec-06-phase-b)). Every repository finder
+  takes the caller's user id from the JWT. Another user's id answers 404. `UserScopedRepositoryArchTest`
   enforces it at build time, with no exemptions: each repository method
   must take and use `userId`, and nothing may call an inherited owner-blind
   method (`findById`, `findAll`, `count`, `deleteById`, …).
@@ -63,6 +66,71 @@ How it works:
     for a USD entry is ignored.
   - This can be ₩1 above Luyra's floating-point result at an exact half
     (D-7). `KrwConverterTest` pins that case.
+
+## Ownership identity (SEC-06 Phase B)
+
+Status (2026-12-04): **on branch `feat/finance-owner-app-users`. It is not
+merged, and it has been applied only to local test schemas.** No flag
+changed, no Luyra or production data was touched, and nothing was deployed.
+
+Every Finance row's `user_id` references `app_users(id)`. That table is the
+identity anchor hub V3 created for the Inbox: a UUID and a timestamp, no
+credentials, and it does not grant admission. It used to reference
+security-api's `users(id)`, so a Supabase-only member (no `users` row) could
+not write.
+
+**Finance V3** (`V3__finance_owner_app_users.sql`) runs as one transaction:
+
+1. It locks the four tables against writes. Reads still work.
+2. It stops, changing nothing, if any finance owner is not in `users` or
+   any of the four `<table>_user_id_fkey` constraints is missing or doesn't
+   reference `users`.
+3. It backfills one `app_users` row per distinct owner across the four
+   tables (`INSERT … SELECT … UNION … ON CONFLICT DO NOTHING`). Owners who
+   already have a row keep it untouched.
+4. It drops and re-adds the four keys against `app_users`, validated
+   against every existing row.
+
+It never deletes, truncates or rewrites a row. The composite keys, the
+`UNIQUE (id, user_id)` constraints and every index stay as they were.
+
+**`ON DELETE CASCADE` is kept, now from `app_users`:**
+
+- Deleting an `app_users` row removes that owner's Finance in all four
+  tables in one statement, and their Inbox too.
+- Hard-deleting a legacy `users` row no longer touches Finance. The
+  application only soft-deletes accounts (`deleted_at`), and account
+  deletion is outside Auth V2's scope.
+
+**Services.** The three create paths are `FinanceCategoryServiceImpl`,
+`FinancePaymentMethodServiceImpl` and `FinanceTransactionServiceImpl`. Each
+calls `AppUserRepository.ensure(userId)` first, inside its own
+`@Transactional`, so a refused create leaves no anchor row behind. Updates,
+deletes and bulk actions only touch rows the caller already owns, so they
+don't need the call. **Recurring rules have no write path yet (Phase 5).**
+Their create service must call `ensure` the same way.
+
+**Verification.** Run `scripts/finance-owner-migration/verify-owners.sql`
+before and after the migration and compare the two outputs. The script is
+read-only. That folder's README explains the migration's SQL and the
+rollback.
+
+**Tests:**
+
+- `FinanceOwnerMigrationIntegrationTest` runs the real migrations in a
+  throwaway schema, with synthetic legacy rows at finance V2. It checks that
+  V3 keeps every row, owner and checksum, keeps the composite keys and
+  indexes, and backfills exactly the Finance owners. It also checks the
+  new cascade behaviour.
+- The same test checks that V3 stops and rolls back on an orphan owner, on
+  a renamed key, and on a failure after the backfill and three re-pointed
+  keys.
+- `FinanceOwnerAnchorIntegrationTest` covers a Supabase-only owner, repeated
+  `ensure` calls, and a refused first create leaving no anchor row.
+- `FinanceSupabaseIntegrationTest` covers Supabase-only members over HTTP,
+  including their isolation.
+- The legacy-auth tests (`FinancePilotOffLegacyAuthTest`,
+  `FinancePilotOnFinanceOffLegacyAuthTest`) run unchanged.
 
 ## Plan of record
 

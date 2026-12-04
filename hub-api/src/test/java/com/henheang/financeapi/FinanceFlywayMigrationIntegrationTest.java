@@ -4,9 +4,6 @@ import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
 import com.henheang.hubapi.HubApiApplication;
-import com.henheang.securityapi.domain.AuthProvider;
-import com.henheang.securityapi.domain.User;
-import com.henheang.securityapi.repository.UserRepository;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.UUID;
@@ -20,33 +17,25 @@ import org.springframework.jdbc.core.JdbcTemplate;
 /**
  * The finance migrations applied through HubFlywayConfig: their own history table, nothing in
  * security-api's, and the constraints Luyra only enforced in code. Not @Transactional - each
- * rejected insert must fail on its own; the users created here are deleted afterwards (cascading to
- * their finance rows).
+ * rejected insert must fail on its own. Since finance V3 the owners are app_users rows (no users
+ * row), deleted afterwards, cascading to their finance rows.
  */
 @SpringBootTest(classes = HubApiApplication.class)
 class FinanceFlywayMigrationIntegrationTest {
 
     @Autowired private JdbcTemplate jdbcTemplate;
-    @Autowired private UserRepository userRepository;
 
     private final List<UUID> createdUsers = new ArrayList<>();
 
-    // A real DELETE: User is soft-deleted (@SQLDelete), so deleteById would
-    // only set deleted_at and leave the user - and its finance rows - behind.
-    // The hard delete cascades to every finance_* row the test created.
     @AfterEach
     void deleteUsers() {
-        createdUsers.forEach(id -> jdbcTemplate.update("DELETE FROM users WHERE id = ?", id));
+        createdUsers.forEach(id -> jdbcTemplate.update("DELETE FROM app_users WHERE id = ?", id));
     }
 
+    // An owner with only an app_users row, as a Supabase-only member has.
     private UUID newUser() {
-        String suffix = UUID.randomUUID().toString().replace("-", "").substring(0, 16);
-        User user = new User();
-        user.setEmail("migration-" + suffix + "@example.com");
-        user.setUsername("m" + suffix);
-        user.setProvider(AuthProvider.LOCAL);
-        user.setEmailVerified(true);
-        UUID id = userRepository.saveAndFlush(user).getId();
+        UUID id = UUID.randomUUID();
+        jdbcTemplate.update("INSERT INTO app_users (id) VALUES (?)", id);
         createdUsers.add(id);
         return id;
     }
@@ -67,9 +56,9 @@ class FinanceFlywayMigrationIntegrationTest {
         Integer applied =
                 jdbcTemplate.queryForObject(
                         "SELECT count(*) FROM flyway_finance_schema_history"
-                                + " WHERE version IN ('1', '2') AND success",
+                                + " WHERE version IN ('1', '2', '3') AND success",
                         Integer.class);
-        assertThat(applied).isEqualTo(2);
+        assertThat(applied).isEqualTo(3);
 
         Integer inSecurityHistory =
                 jdbcTemplate.queryForObject(
