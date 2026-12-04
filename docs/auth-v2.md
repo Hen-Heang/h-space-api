@@ -77,10 +77,12 @@ clears a nullable field.
 
 ## Finance on the pilot chain (SEC-06 Phase A)
 
-Status (2026-12-03): **implemented on a branch and tested locally. Off
+Status (2026-12-04): **merged to `main` (#67, merge `6e2123c`). Off
 everywhere, and production keeps it off.** Nothing is connected to Neon
-`luyra` and no Finance data has moved: Phase B, the data cutover, needs its
-own approval.
+`luyra` and no Finance data has moved. Phase B (ownership) is merged too,
+[below](#finance-on-the-pilot-chain-sec-06-phase-a). The Supabase objects
+this phase calls are not applied ([Phase C](#supabase-rollout-sec-06-phase-c--not-applied-not-enabled)),
+so turning the flags on today would answer 503 on every pilot route.
 
 Owner decisions (2026-12-03):
 
@@ -137,8 +139,10 @@ for Finance works like this:
 
 **Data: Phase B (finance V3).** Phase A left Finance's tables referencing
 security-api's `users`, so a Supabase-only member's first write answered 409.
-Phase B is now on a branch, `feat/finance-owner-app-users` (2026-12-04, not
-merged, applied only to local test schemas). Its details are in
+Phase B is merged to `main` (#68, merge `5dbfa2a`, 2026-12-04). Before the
+merge it was applied only to local test schemas. Railway auto-deploys
+`main`, but whether the sandbox has applied finance V3 is not verified yet.
+Its details are in
 [Finance § Ownership identity](finance-api.md#ownership-identity-sec-06-phase-b):
 
 - `V3__finance_owner_app_users.sql` re-points the four `user_id` keys to
@@ -193,6 +197,97 @@ not started.
 
 **Disable:** unset `HUB_SUPABASE_FINANCE_ENABLED` and restart. Finance returns
 to security-api's chain, and the Inbox pilot is unaffected.
+
+## Supabase rollout (SEC-06 Phase C) — NOT APPLIED, NOT ENABLED
+
+Status (2026-12-04): **preflight only.** Nothing is applied to the shared
+Supabase project and no flag has changed. The owner read the live state on
+2026-12-04: `kori_app_access` and `kori_mfa_requirement_met()` don't exist,
+73 `public` tables have RLS enabled, and none of the three migrations below
+is applied. With the flags on today, every pilot request would get 503:
+both reads answer 404, and hub-api treats a 404 as "unavailable", never as
+approval.
+
+Migrations, all in `h-space` `apps/web/supabase/`, all authored and none
+applied:
+
+| Order | File | Gives | Spring needs it for |
+|---|---|---|---|
+| 1 | `20261121120000_require_mfa_when_enrolled.sql` | `kori_mfa_requirement_met()`, and a restrictive policy on **every** RLS table in `public`, Orbit's included | Finance gate 4 at aal1 |
+| 2 | `20261127120000_kori_app_access.sql` | the admission table, readable for the caller's own row at aal1 | gate 3, every pilot route |
+| — | `20261203120000_contain_cross_user_rpcs.sql` (SEC-RPC-1) | containment of five Orbit SECURITY DEFINER RPCs | nothing. A separate change that needs Orbit's review |
+
+**Ordering hazard (H6): fix approved 2026-12-04, on `h-space` branch
+`fix/h6-mfa-exclude-admission`, not merged or applied.** As merged on `main`,
+migration 1 adds its policy to every RLS table that exists when it runs.
+Two cases make it run after migration 2: a fresh install in the wrong
+order, or any later re-run. Either way `kori_app_access` gets the policy,
+and an account with an authenticator reads no row at aal1. Spring answers
+that with a **403 "not admitted"**, not a 503, and the web gate turns the
+user away before the code step.
+
+The fix makes migration 1 skip `kori_app_access`. It also removes the
+policy from that table if an older version had added it. Either order and
+any re-run are then safe. Locally, `kori_app_access.test.sh` passes 14/14
+against the fix, including a reverse-order run and a repair of a covered
+table.
+
+**What the database still doesn't enforce, even after 1 and 2.** These gaps
+were found in this preflight. Each one is proven on a local cluster:
+
+- **Admission is enforced only in Spring and the web UI, not in RLS.** A
+  suspended user, and an Orbit user who was never admitted, can still read
+  and write their own `kori_*` rows directly through the Data API. They
+  can't reach anyone else's rows. "Suspended users lose access" therefore
+  holds only for traffic that goes through hub-api or the web gate.
+- **SECURITY DEFINER functions skip the MFA rule.** At aal1, an enrolled
+  account can still reach its own data through any definer RPC that reads
+  `auth.uid()`'s rows (Orbit's RPCs, and any `kori_*` RPC).
+- **A table created later doesn't get the MFA policy** unless its migration
+  adds it, as the web repo's house style requires.
+- **Orbit is affected.** The policy covers Orbit's tables, so an account
+  with a verified factor sees nothing in Orbit at aal1. That includes a
+  person who enrolled in H-Space and also uses Orbit.
+
+**Local results (2026-12-04, throwaway PostgreSQL 18 clusters on
+127.0.0.1, synthetic users, never the live database):**
+
+- `kori_app_access.test.sh`: 13/13 checks passed.
+- `cross_user_rpcs.test.sh`: 42/42 checks passed, including rollback and
+  re-apply.
+- `require_mfa_when_enrolled.test.sh`: 15/15 checks passed, but only from a
+  copy changed from a unix socket to 127.0.0.1. The repo script as written
+  fails on Windows at `pg_ctl` start.
+- A supplementary script (not in the repo): 24/24 checks passed. It covered
+  reverse ordering, the exact RPC call Spring makes at aal1 and aal2,
+  suspended and never-admitted users, the definer bypass, a later table,
+  Orbit at aal1, and the MFA rollback.
+
+**Rollback.**
+
+- Migration 1: the commented block at its end. Drop the policies first,
+  then the function. Postgres refuses the other order. Afterwards Finance
+  at aal1 gets 503, and the password-only exposure of enrolled accounts
+  returns.
+- Migration 2: there is **no rollback file**. Unset the flags first, then
+  `drop table public.kori_app_access`. That deletes every admission
+  decision, so export the rows first.
+- SEC-RPC-1: `rollbacks/20261203120000_contain_cross_user_rpcs.down.sql`,
+  tested. It reopens the cross-user reads.
+
+**Gates before applying anything:**
+
+1. A read-only count of verified factors, split into H-Space and Orbit
+   users.
+2. Orbit's sign-in either steps up to aal2, or is accepted as losing data
+   access for enrolled accounts.
+3. The H6 fix (`h-space` `fix/h6-mfa-exclude-admission`) is merged before
+   either migration is applied.
+4. Each change is applied on a Supabase branch or staging project first.
+5. An explicit, owner-vetted UUID list exists for the admission seed (H13 /
+   PUB-03).
+6. A `lock_timeout` is set for migration 1, which takes an exclusive lock on
+   all 73 tables in one transaction.
 
 ## Isolation from security-api
 
@@ -325,11 +420,11 @@ https, so no legitimate caller is expected to change.
 | H3 library placement | separate `supabase-auth` module, no project deps | proposed |
 | H4 Inbox FK | `app_users` anchor (V3) | **merged by the owner 2026-11-27**; live in the Railway sandbox, FK re-point confirmed (see Status) |
 | H5 signing keys / legacy secret | not touched; pilot refuses HS256 | live check pending |
-| H6 MFA RLS migration | not applied; ordering hazard documented + tested | pending |
+| H6 MFA RLS migration | not applied; the MFA migration skips `kori_app_access` and removes the policy if present (Phase C) | **fix approved 2026-12-04**, on an `h-space` branch, not merged or applied |
 | H9 login methods | Google/password/email code unchanged; GitHub flag-off | proposed |
 | H10 registration | owner provisioning; no signup endpoint added | proposed |
 | H12 pilot MFA | Inbox requires aal2 | proposed |
-| H13 admission | `kori_app_access`, per-request, caller token | proposed, table not applied |
+| H13 admission | `kori_app_access`, per-request, caller token; enforced in Spring/web only, not in RLS (Phase C) | proposed, table not applied |
 | H14 TTL / revocation | not changed; admission per request; no live session check | pending (Orbit) |
 | H15 GitHub callback | isolated PKCE client on the web side, flag-off | proposed, provider not configured |
 | H2, H7, H8, H11 | out of this change | unchanged |

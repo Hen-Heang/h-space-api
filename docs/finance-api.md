@@ -17,8 +17,8 @@ this area of `hub-api`.
 
 ## Current state
 
-**Phases 1a, 1b and 2 are built on stacked branches and not merged
-yet.** They cover API-CONTRACT #1–8 and #10–15:
+**Phases 1a, 1b and 2 are merged to `main`** (#27 lookups, #31
+transactions, bulk and suggestions). They cover API-CONTRACT #1–8 and #10–15:
 
 | Path | Methods |
 |---|---|
@@ -69,9 +69,13 @@ How it works:
 
 ## Ownership identity (SEC-06 Phase B)
 
-Status (2026-12-04): **on branch `feat/finance-owner-app-users`. It is not
-merged, and it has been applied only to local test schemas.** No flag
-changed, no Luyra or production data was touched, and nothing was deployed.
+Status (2026-12-04): **merged to `main` (#68, merge `5dbfa2a`).** Before
+the merge it was applied only to local test schemas. Railway deploys `main`
+automatically, so the sandbox has probably run finance V3 since. That is
+**not verified**: check `flyway_finance_schema_history` read-only before
+relying on it. No flag changed and no Luyra data was touched. The
+Supabase-side rollout it depends on (Phase C) is **not applied and not
+enabled**: see [Auth V2 § Phase C](auth-v2.md#supabase-rollout-sec-06-phase-c--not-applied-not-enabled).
 
 Every Finance row's `user_id` references `app_users(id)`. That table is the
 identity anchor hub V3 created for the Inbox: a UUID and a timestamp, no
