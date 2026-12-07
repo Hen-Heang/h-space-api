@@ -136,7 +136,7 @@ project(':security-api') {
         implementation 'org.flywaydb:flyway-database-postgresql'
 
         // Security specific dependencies
-        implementation 'com.googlecode.libphonenumber:libphonenumber:9.0.44'
+        implementation 'com.googlecode.libphonenumber:libphonenumber:9.0.45'
         implementation 'org.springframework.boot:spring-boot-starter-mail'
         implementation 'org.apache.commons:commons-lang3:3.22.0'
         implementation 'org.springframework.boot:spring-boot-starter-oauth2-resource-server'
@@ -159,7 +159,7 @@ project(':security-api') {
         implementation 'com.google.zxing:javase:3.5.4'
 
         // Google Sign-In ID token verification
-        implementation 'com.google.api-client:google-api-client:2.9.2'
+        implementation 'com.google.api-client:google-api-client:2.9.3'
 
         // Mapping
         implementation "org.mapstruct:mapstruct:${mapstructVersion}"
